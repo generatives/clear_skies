@@ -1,0 +1,42 @@
+# Ruin grammar: what a settlement holds (see RuinGrammar). Starter rules from the design doc
+# "Ruins grammar and 3D districts design"; numbers are first guesses to tune with tools/ClearSkies.Ruins --grammar.
+#
+# root: the type every settlement starts from.
+# types: every node type. style: the layout style that places its children (inherited when not set); size: box size
+#   ranges in blocks ([min, max] for w, d, h), for a fixed-size type (its parent's style picks the box); areaPerPerson:
+#   blocks² per person, for a settlement type; entrance: yes / maybe / no (default).
+# rules: for a type, its children with their share of its area. count: [min, max] repeats a child: a fixed-size one as
+#   many times as fit its share, a flexible one a random number of times. links: [a, b, dense|sparse|single], between
+#   every copy of a and every copy of b; [a, a, ...] joins copies of a that end up side by side. inherit: the child
+#   that takes over the type's outside links (default the first). Of a type's rules, one whose when holds and whose
+#   children fit is picked by weight.
+# A type with no rule is a room, carved empty.
+
+root: Town
+
+types:
+  Town:        { style: grow, entrance: yes, areaPerPerson: 40 }
+  Residential: { style: arterial, entrance: maybe }
+  Bazaar:      { style: grow, entrance: maybe }
+  Room:        { size: { w: [12, 24], d: [12, 28], h: [6, 10] } }
+  MarketHall:  { size: { w: [24, 48], d: [24, 48], h: [10, 16] } }
+
+rules:
+  - type: Town
+    children:
+      - { type: Bazaar,      share: 0.3, count: [1, 3] }
+      - { type: Residential, share: 0.7, count: [3, 6] }
+    links:
+      - [Residential, Bazaar, sparse]
+      - [Residential, Residential, sparse]
+    inherit: Bazaar
+
+  - type: Residential
+    children:
+      - { type: Room, share: 0.6, count: [4, 10000] }
+
+  - type: Bazaar
+    children:
+      - { type: MarketHall, share: 0.8, count: [2, 1000] }
+    links:
+      - [MarketHall, MarketHall, dense]
