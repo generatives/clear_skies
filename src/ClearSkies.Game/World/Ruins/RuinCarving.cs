@@ -26,6 +26,13 @@ public sealed class RuinCarving
     private const int S = ChunkData.Size;
     /// <summary>Doors: blocks wide and tall.</summary>
     public const int DoorWidth = 2, DoorHeight = 3;
+    /// <summary>Heights, slabs included (a floor is <see cref="RuinSite.FloorPitch"/>): main roads (avenues, hubs) take
+    /// the whole floor, side halls and bridges less.</summary>
+    public const int HallHeight = 7;
+
+    /// <summary>A plot's height, slabs included, by its size in cells: small rooms low, big ones the whole floor.</summary>
+    public static int PlotHeight(int cells) => cells <= 12 ? 6 : cells <= 24 ? 8 : RuinSite.FloorPitch;
+
     /// <summary>How high the entrance's tower stands over the ground.</summary>
     public const int TowerHeight = 6;
 
@@ -59,7 +66,7 @@ public sealed class RuinCarving
             {
                 case PartKind.Plot:
                 {
-                    boxes.Add(new BlockBox(x0, y, z0, x1, y + P, z1, BoxOp.Room));
+                    boxes.Add(new BlockBox(x0, y, z0, x1, y + PlotHeight(p.Rect.Area), z1, BoxOp.Room));
                     int cx = site.X0 + p.DoorI * C + C / 2, cz = site.Z0 + p.DoorJ * C + C / 2;
                     if (p.DoorDj != 0)
                     {
@@ -94,8 +101,15 @@ public sealed class RuinCarving
                     }
                     break;
                 }
+                case PartKind.Bridge:
+                    // Open at the sides, over the gap.
+                    boxes.Add(new BlockBox(x0, y, z0, x1, y + HallHeight, z1, BoxOp.Hall));
+                    break;
                 default:
-                    boxes.Add(new BlockBox(x0, y, z0, x1, y + P, z1, BoxOp.Hall));
+                    // Walled in brick: a shell one block outside the hall, so where halls meet, each one's air cuts the
+                    // other's wall (all brick goes in before any air), and a plot's wall beside it is the same blocks.
+                    int h = p.Kind is PartKind.Avenue or PartKind.Hub ? P : HallHeight;
+                    boxes.Add(new BlockBox(x0 - 1, y, z0 - 1, x1 + 1, y + h, z1 + 1, BoxOp.Room));
                     break;
             }
         }

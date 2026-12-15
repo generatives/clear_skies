@@ -113,7 +113,7 @@ public static class RuinLayout
         {
             for (int j = r.J0; j < r.J1; j++)
             for (int i = r.I0; i < r.I1; i++)
-                if (site.At(f, i, j) is RuinSite.Ground.Out or RuinSite.Ground.Open) return false;
+                if (!site.Covered(f, i, j)) return false;
             return true;
         }
         Part? Core(int i, int j, int top, bool entrance)
@@ -165,7 +165,7 @@ public static class RuinLayout
     {
         for (int j = r.J0; j < r.J1; j++)
         for (int i = r.I0; i < r.I1; i++)
-            if (site.At(f, i, j) is RuinSite.Ground.Out or RuinSite.Ground.Open) return false;
+            if (!site.Covered(f, i, j)) return false;
         return true;
     }
 
@@ -298,7 +298,7 @@ public static class RuinLayout
         var seen = new int[n]; int stamp = 0;
         var bq = new Queue<int>();
         var from = new int[n];
-        bool Ground(int f, int c) => site.Grounds[f][c] is RuinSite.Ground.Solid or RuinSite.Ground.Partial;
+        bool Ground(int f, int c) => site.Covered(f, c % nx, c / nx);
         // A lane on floor f from the stretch to the nearest reached hall within LaneReach cells of ground: an L if one fits
         // on ground, else the way the search found.
         bool Lane(int f, List<int> stretch)
@@ -360,7 +360,8 @@ public static class RuinLayout
                         if (g == RuinSite.Ground.Out) break;
                         int e = a + nx * b;
                         if (g == RuinSite.Ground.Open) continue;
-                        if (k > 1 && reach[f * n + e]) { best = c; bestLen = k - 1; bdi = di; bdj = dj; }
+                        if (k > 1 && reach[f * n + e] && site.Covered(f, i, j, RuinSite.BridgeCover) && site.Covered(f, a, b, RuinSite.BridgeCover))
+                        { best = c; bestLen = k - 1; bdi = di; bdj = dj; }
                         break;
                     }
             }
@@ -612,7 +613,8 @@ public static class RuinLayout
     }
 
     /// <summary>Cuts a hall to floor <paramref name="f"/>'s ground, slice by slice along its length: runs on ground (solid
-    /// or partial: it tunnels) stay, gaps between them up to BridgeCells long become bridges, the rest goes.</summary>
+    /// buried under at least HallCover) stay, gaps between them up to BridgeCells long deep in the land become bridges,
+    /// the rest goes.</summary>
     private static void ClipHall(RuinSite site, int f, CellRect rect, PartKind kind, List<Part> into)
     {
         rect = rect.Clip(site.Nx, site.Nz);
@@ -620,17 +622,25 @@ public static class RuinLayout
         bool alongI = rect.Width >= rect.Depth;
         int t0 = alongI ? rect.I0 : rect.J0, t1 = alongI ? rect.I1 : rect.J1;
         int c0 = alongI ? rect.J0 : rect.I0, c1 = alongI ? rect.J1 : rect.I1;
-        // 0 out, 1 gap, 2 ground
+        // 0 out (or ground too near the surface: a hall there would show), 1 gap, 2 buried ground
         int Slice(int t)
         {
             int worst = 2;
             for (int c = c0; c < c1; c++)
             {
-                var g = alongI ? site.At(f, t, c) : site.At(f, c, t);
-                if (g == RuinSite.Ground.Out) return 0;
-                if (g == RuinSite.Ground.Open) worst = 1;
+                int i = alongI ? t : c, j = alongI ? c : t;
+                var g = site.At(f, i, j);
+                if (g == RuinSite.Ground.Open) { worst = 1; continue; }
+                if (!site.Covered(f, i, j)) return 0;
             }
             return worst;
+        }
+        // A bridge's ends must be deep in the land: a crack, not a dip in a hillside.
+        bool Deep(int t)
+        {
+            for (int c = c0; c < c1; c++)
+                if (!(alongI ? site.Covered(f, t, c, RuinSite.BridgeCover) : site.Covered(f, c, t, RuinSite.BridgeCover))) return false;
+            return true;
         }
         CellRect Piece(int a, int b) => alongI ? new CellRect(a, c0, b, c1) : new CellRect(c0, a, c1, b);
         int t = t0, prevKind = -1;
@@ -639,7 +649,7 @@ public static class RuinLayout
             int k = Slice(t), end = t + 1;
             while (end < t1 && Slice(end) == k) end++;
             if (k == 2) into.Add(new Part { Rect = Piece(t, end), Kind = kind, Floor = (byte)f, LastFloor = (byte)f, District = -1 });
-            else if (k == 1 && prevKind == 2 && end < t1 && Slice(end) == 2 && end - t <= RuinSite.BridgeCells)
+            else if (k == 1 && prevKind == 2 && end < t1 && Slice(end) == 2 && end - t <= RuinSite.BridgeCells && Deep(t - 1) && Deep(end))
                 into.Add(new Part { Rect = Piece(t, end), Kind = PartKind.Bridge, Floor = (byte)f, LastFloor = (byte)f, District = -1 });
             prevKind = k;
             t = end;
@@ -658,7 +668,7 @@ public static class RuinLayout
             if (r.I0 < 0 || r.J0 < 0 || r.I1 > nx || r.J1 > nz) return false;
             for (int j = r.J0; j < r.J1; j++)
             for (int i = r.I0; i < r.I1; i++)
-                if (occupied[i + nx * j] || site.Grounds[f][i + nx * j] != RuinSite.Ground.Solid) return false;
+                if (occupied[i + nx * j] || !site.Covered(f, i, j)) return false;
             return true;
         }
         foreach (int side in (ReadOnlySpan<int>)[-1, 1])

@@ -41,6 +41,9 @@ public sealed class RuinSite
     public const int Cover = 12;
     /// <summary>Rock a cell needs under its floor and over its ceiling to hold a room.</summary>
     public const int Margin = 2;
+    /// <summary>Ground a hall, plot or stair needs over its ceiling (see <see cref="Covered"/>), and what a bridge needs at
+    /// both its ends: bridges only cross gaps deep in the land (cracks), never dips in a hillside.</summary>
+    public const int HallCover = 4, BridgeCover = 12;
     /// <summary>Widest gap (in cells) a bridge crosses, and so the widest crack the region grows across.</summary>
     public const int BridgeCells = 16;
     /// <summary>A drop (blocks) between neighbouring cells that parts pieces: a crack's edge, with land far below.</summary>
@@ -91,6 +94,23 @@ public sealed class RuinSite
     public readonly bool[] Region;
 
     public int FloorY(int floor) => TopY - floor * FloorPitch;
+
+    /// <summary>Whether cell (i, j) on floor f has solid rock all through the floor and at least <paramref name="cover"/>
+    /// blocks of ground over its ceiling: so whatever is built there stays buried, never poking out of a hillside.</summary>
+    public bool Covered(int f, int i, int j, int cover = HallCover)
+    {
+        if (At(f, i, j) != Ground.Solid) return false;
+        // Its neighbours too (a cell's sample is its middle; walls reach its edges, and a hall's a block past them): ground
+        // at this floor's height, and under as much cover.
+        int need = FloorY(f) + FloorPitch - 1 + cover;
+        for (int dj = -1; dj <= 1; dj++)
+        for (int di = -1; di <= 1; di++)
+        {
+            int a = i + di, b = j + dj;
+            if (At(f, a, b) is Ground.Out or Ground.Open || Surface[a + Nx * b] < need) return false;
+        }
+        return true;
+    }
     public Ground At(int floor, int i, int j) =>
         i < 0 || j < 0 || i >= Nx || j >= Nz ? Ground.Out : Grounds[floor][i + Nx * j];
 

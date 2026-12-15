@@ -234,6 +234,31 @@ if (inWorld)
         int o = (px + W * py) * 3; rgb[o] = col.Item1; rgb[o + 1] = col.Item2; rgb[o + 2] = col.Item3;
     }
     Maps.Write(Path.Combine(outDir, "world-slice.png"), rgb, W, H);
+    // Does anything show? For every hall and plot box (not entrance towers or bridges), its corners and middle against
+    // the natural ground there: a box whose top isn't under ground is exposed.
+    {
+        var raw = new HeartWorldGenerator(seed);
+        var carving = new RuinCarving(RuinLayout.Generate(site, RuinLayout.Models.First(m => m.Name == (model == "all" ? "arterial" : model))));
+        Span<(short Lo, short Hi)> sp = stackalloc (short, short)[32];
+        int boxes = 0, exposed = 0, topOut = 0, noRock = 0;
+        foreach (var b in carving.Boxes)
+        {
+            if (b.Op != BoxOp.Room || b.Y1 - b.Y0 > RuinSite.FloorPitch) continue; // (towers are taller)
+            boxes++;
+            foreach (var (x, z) in new[] { (b.X0, b.Z0), (b.X1 - 1, b.Z0), (b.X0, b.Z1 - 1), (b.X1 - 1, b.Z1 - 1), ((b.X0 + b.X1) / 2, (b.Z0 + b.Z1) / 2) })
+            {
+                int k = raw.SpansAt(x, z, sp);
+                bool under = false, top = false, none = true;
+                for (int q = 0; q < k; q++)
+                {
+                    if (sp[q].Lo <= b.Y0 && sp[q].Hi >= b.Y1) under = true;
+                    if (sp[q].Lo <= b.Y0 && sp[q].Hi >= b.Y0) { none = false; if (sp[q].Hi < b.Y1) top = true; }
+                }
+                if (!under) { exposed++; if (top) topOut++; else if (none) noRock++; break; }
+            }
+        }
+        Console.WriteLine($"In world: {exposed} of {boxes} hall and plot boxes not fully under ground at a corner or middle ({topOut} through the surface, {noRock} over open air)");
+    }
     // The towers from afar: brick voxels round the main entrance at each LOD level.
     for (int level = 1; level <= 3; level++)
     {
