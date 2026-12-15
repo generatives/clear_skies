@@ -27,7 +27,9 @@ public sealed class LandmassSample
     public readonly TimeSpan SampleTime, IslandTime;
     public int Islands => IslandLand.Length;
 
-    public LandmassSample(ulong seed, (int X, int Z) landmass)
+    /// <param name="landscape">The wear the game puts on the ground (see Landscape), so the sample is the ground as the
+    /// game makes it; none, as the hearts leave it.</param>
+    public LandmassSample(ulong seed, (int X, int Z) landmass, Landscape? landscape = null)
     {
         Seed = seed; Landmass = landmass;
         var sw = Stopwatch.StartNew();
@@ -38,16 +40,20 @@ public sealed class LandmassSample
         var lowLo = LowLo = new short[n]; var lowHi = LowHi = new short[n];
         Array.Fill(topHi, short.MinValue); Array.Fill(lowHi, short.MinValue);
         const int perChunk = 32 / Cell;
-        var generators = new ThreadLocal<HeartWorldGenerator>(() => new HeartWorldGenerator(seed));
+        var generators = new ThreadLocal<HeartWorldGenerator>(() => new HeartWorldGenerator(seed, null, landscape));
+        // (A chunk column centred on a neighbouring landmass would be worn by that landmass's landscape, working it out:
+        // minutes. Ground that near the edge is sky anyway, so those take the ground unworn.)
+        var unworn = landscape == null ? generators : new ThreadLocal<HeartWorldGenerator>(() => new HeartWorldGenerator(seed));
         Parallel.For(0, (nz + perChunk - 1) / perChunk, cz =>
         {
-            var gen = generators.Value!;
+            var worn = generators.Value!;
             Span<(short Lo, short Hi)> spans = stackalloc (short, short)[32];
             for (int i = 0; i < nx; i++)
             for (int j = cz * perChunk; j < Math.Min(nz, (cz + 1) * perChunk); j++)
             {
                 int x = bx0 + i * Cell + Cell / 2, z = bz0 + j * Cell + Cell / 2, c = i + nx * j;
                 if (HeartGrid.Landmass(seed, x, z) != landmass) continue;
+                var gen = HeartGrid.Landmass(seed, (x & ~31) + 16, (z & ~31) + 16) == landmass ? worn : unworn.Value!;
                 int k = gen.SpansAt(x, z, spans);
                 if (k >= 1) { topLo[c] = spans[k - 1].Lo; topHi[c] = spans[k - 1].Hi; }
                 if (k >= 2) { lowLo[c] = spans[k - 2].Lo; lowHi[c] = spans[k - 2].Hi; }

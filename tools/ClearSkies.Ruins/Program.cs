@@ -196,14 +196,18 @@ if (touched is { Count: > 0 } && genSample > 0)
 // Through the game's own generator, ruins and all: an upright slice of real blocks through the main entrance.
 if (inWorld)
 {
-    var world = new RuinWorld(seed, new RuinWorldSettings { Model = model == "all" ? "arterial" : model, Ruin = settings });
-    var gen = new HeartWorldGenerator(seed, null, null, world);
-    int ex = site.X0 + site.Centre % site.Nx * C, ez = site.Z0 + site.Centre / site.Nx * C;
+    // As the game does it: on ground worn by the default landscape.
+    var landscape = new Landscape(seed, new LandscapeSettings());
+    var world = new RuinWorld(seed, new RuinWorldSettings { Model = model == "all" ? "arterial" : model, Ruin = settings }, landscape);
+    var gen = new HeartWorldGenerator(seed, null, landscape, world);
+    // (Its own site: on worn ground it can differ from the one above.)
+    var ws = world.At(site.X0 + site.Centre % site.Nx * C, site.Z0 + site.Centre / site.Nx * C).First(r => r.Plan.Site.Island == island).Plan.Site;
+    int ex = ws.X0 + ws.Centre % ws.Nx * C, ez = ws.Z0 + ws.Centre / ws.Nx * C;
     var sw = Stopwatch.StartNew();
     world.At(ex, ez);
     Console.WriteLine($"In world: ruins for the landmass in {sw.Elapsed.TotalSeconds:0.0} s");
     const int W = 640, Top = 40;
-    int yTop = site.Surface[site.Centre] + Top, yBottom = site.FloorY(site.Floors - 1) - 16, H = yTop - yBottom;
+    int yTop = ws.Surface[ws.Centre] + Top, yBottom = ws.FloorY(ws.Floors - 1) - 16, H = yTop - yBottom;
     var chunks = new Dictionary<(int, int, int), ChunkData>();
     long brick = 0;
     var times = new List<double>();
@@ -237,8 +241,8 @@ if (inWorld)
     // Does anything show? For every hall and plot box (not entrance towers or bridges), its corners and middle against
     // the natural ground there: a box whose top isn't under ground is exposed.
     {
-        var raw = new HeartWorldGenerator(seed);
-        var carving = new RuinCarving(RuinLayout.Generate(site, RuinLayout.Models.First(m => m.Name == (model == "all" ? "arterial" : model))));
+        var raw = new HeartWorldGenerator(seed, null, landscape);
+        var carving = world.At(ex, ez).First(r => r.Plan.Site.Island == island);
         Span<(short Lo, short Hi)> sp = stackalloc (short, short)[32];
         int boxes = 0, exposed = 0, topOut = 0, noRock = 0;
         foreach (var b in carving.Boxes)
@@ -263,7 +267,7 @@ if (inWorld)
     for (int level = 1; level <= 3; level++)
     {
         int span = ChunkData.Size << level, n2 = 0;
-        int sy = site.Surface[site.Centre] + 3;
+        int sy = ws.Surface[ws.Centre] + 3;
         var d = new ChunkData();
         gen.Generate(d, new ChunkPosition((int)Math.Floor(ex / (double)span), (int)Math.Floor(sy / (double)span), (int)Math.Floor(ez / (double)span)), level);
         for (int z = 0; z < ChunkData.Size; z++) for (int y = 0; y < ChunkData.Size; y++) for (int x = 0; x < ChunkData.Size; x++)

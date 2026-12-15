@@ -48,9 +48,10 @@ public sealed class RuinWorldSettings
 /// Ruins in the world, landmass by landmass: the first time a chunk of a landmass is generated, the landmass is
 /// sampled (see <see cref="LandmassSample"/>) and every island big enough gets a ruin (see <see cref="RuinSite"/>,
 /// <see cref="RuinLayout"/>), laid out and indexed by chunk (see <see cref="RuinCarving"/>) and kept, so every chunk
-/// of it agrees; then each chunk is carved as it's generated. All from the seed, so every machine makes the same ruins.
+/// of it agrees; then each chunk is carved as it's generated. Given the game's <see cref="Landscape"/>, it samples the
+/// ground worn as the game wears it, so ruins stay under the eroded surface. All from the seed, so every machine makes the same ruins.
 /// </summary>
-public sealed class RuinWorld(ulong seed, RuinWorldSettings settings)
+public sealed class RuinWorld(ulong seed, RuinWorldSettings settings, Landscape? landscape = null)
 {
     private readonly ConcurrentDictionary<(int X, int Z), Lazy<RuinCarving[]>> _landmasses = new();
     [ThreadStatic] private static BlockId[]? _scratch;
@@ -67,7 +68,7 @@ public sealed class RuinWorld(ulong seed, RuinWorldSettings settings)
     private RuinCarving[] Build((int X, int Z) landmass)
     {
         var sw = Stopwatch.StartNew();
-        var sample = new LandmassSample(seed, landmass);
+        var sample = new LandmassSample(seed, landmass, landscape);
         var model = RuinLayout.Models.FirstOrDefault(m => m.Name == settings.Model) ?? RuinLayout.Models[0];
         var ruins = new List<RuinCarving>();
         const long CellArea = RuinSite.Cell * RuinSite.Cell;
