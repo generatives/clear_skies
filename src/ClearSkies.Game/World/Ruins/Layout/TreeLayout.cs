@@ -63,6 +63,7 @@ public sealed class TreeLayout
         var t = new TreeLayout(space, root);
         foreach (int e in entrances)
             if (t.Nearest(t.Root, e, 6) is int c && t.Space.Entrances.All(x => x != c)) t.AddEntrance(t.Root, c);
+        t.ReachEveryPiece();
         var todo = new Stack<LayoutNode>();
         todo.Push(t.Root);
         while (todo.TryPop(out var n))
@@ -81,6 +82,49 @@ public sealed class TreeLayout
         }
         t.Time = sw.Elapsed;
         return t;
+    }
+
+    /// <summary>Pieces of rock no larger than this (cells) with no way in are left out rather than given one.</summary>
+    public const int SmallPiece = 2_500;
+
+    /// <summary>Every piece of the ruin's cells (joined side by side or one over another) that no entrance reaches gets its
+    /// own, where it comes closest to the surface; small pieces, or ones with nowhere to put one, are left out.</summary>
+    private void ReachEveryPiece()
+    {
+        var sp = Space;
+        var piece = new int[sp.Owner.Length];
+        int count = 0;
+        var cells = new List<int>();
+        var q = new Queue<int>();
+        foreach (int start in Root.Cells)
+        {
+            if (piece[start] != 0 || sp.Owner[start] != Root.Id) continue;
+            piece[start] = ++count;
+            cells.Clear();
+            q.Enqueue(start);
+            while (q.TryDequeue(out int c))
+            {
+                cells.Add(c);
+                for (int d = 0; d < 6; d++)
+                {
+                    int e = sp.Step(c, d);
+                    if (e >= 0 && piece[e] == 0 && sp.Owner[e] == Root.Id) { piece[e] = count; q.Enqueue(e); }
+                }
+            }
+            if (sp.Entrances.Any(e => piece[e] == count)) continue;
+            int best = -1, bestDepth = int.MaxValue;
+            if (cells.Count > SmallPiece)
+                foreach (int c in cells)
+                {
+                    int i = sp.IOf(c), j = sp.JOf(c);
+                    if (i < 1 || j < 1 || i >= sp.Nx - 1 || j >= sp.Nz - 1) continue;
+                    int depth = sp.Surface[i + sp.Nx * j] - (sp.FloorY(sp.LayerOf(c)) + Pitch);
+                    if (depth < bestDepth && ClearAbove(Root, c)) { best = c; bestDepth = depth; }
+                }
+            if (best >= 0) AddEntrance(Root, best);
+            else foreach (int c in cells) sp.Owner[c] = -1;
+        }
+        Root.Cells.RemoveAll(c => sp.Owner[c] != Root.Id);
     }
 
     /// <summary>Takes n's fixed-size children that its style didn't place out of the tree.</summary>
@@ -254,9 +298,10 @@ public sealed class TreeLayout
     }
 
     /// <summary>
-    /// Joins everything in n into one (run for every node after its style; a style may run it earlier too): its ways, its children and the ports on its wall (which its parent already joined to
-    /// the rest). Parts that touch are joined straight away; the rest by the shortest passage through n's free cells
-    /// to whatever is already joined.
+    /// Joins everything in n into one (run for every node after its style; a style may run it earlier too): its ways, its
+    /// children and the ports on its wall (which its parent already joined to the rest). Parts that touch are joined
+    /// straight away; the rest by one search out through n's free cells from what's joined, a passage to each part as
+    /// the search reaches it. Rooms it never reaches are left out, and so are dead-end ways with nothing on them.
     /// </summary>
     public void Connect(LayoutNode n)
     {
@@ -303,16 +348,12 @@ public sealed class TreeLayout
             if (p.Outside < 0) uf.Union(childItem[ch], outside);
             else if (InSubtree(p.Outside) && ItemAt(p.Outside) is int o and >= 0) uf.Union(childItem[ch], o);
         }
-        // n's own ports: those from the surface are joined outside, and so is the first of them if none is; n must join
-        // the rest to it (its parent counts on any one of them reaching all of n).
+        // n's own ports: those from the surface are joined outside. With none, n must join its ports to each other (its
+        // parent counts on any one of them reaching all of n): the one in the biggest part, once parts that touch are
+        // joined, counts as outside.
         bool surface = n.Ports.Any(p => p.Outside < 0);
-        for (int k = 0; k < n.Ports.Count; k++)
-            if ((surface ? n.Ports[k].Outside < 0 : k == 0) && ItemAt(n.Ports[k].Cell) is int o and >= 0) uf.Union(outside, o);
-        if (n.Ports.Count == 0)
-        {
-            if (wayItem.Count > 0) uf.Union(outside, wayItem.First().Value);
-            else if (childItem.Count > 0) uf.Union(outside, childItem.First().Value);
-        }
+        foreach (var p in n.Ports)
+            if (p.Outside < 0 && ItemAt(p.Cell) is int o and >= 0) uf.Union(outside, o);
 
         // Parts that touch: rooms beside a way or a room on their floor get a door, other children beside a way a port.
         foreach (var ch in n.Children)
@@ -330,119 +371,181 @@ public sealed class TreeLayout
             }
         }
 
-        // The rest: a passage from each part left over to the nearest joined one.
+        if (!surface)
+        {
+            var size = new Dictionary<int, int>();
+            foreach (int w in wayItem.Values) size[uf.Find(w)] = size.GetValueOrDefault(uf.Find(w)) + 1;
+            foreach (int k in childItem.Values) size[uf.Find(k)] = size.GetValueOrDefault(uf.Find(k)) + 1;
+            var candidates = n.Ports.Select(p => ItemAt(p.Cell)).Where(o => o >= 0).ToList();
+            if (candidates.Count == 0) candidates = size.Keys.ToList();
+            if (candidates.Count > 0) uf.Union(outside, candidates.MaxBy(o => (size.GetValueOrDefault(uf.Find(o)), -o)));
+        }
+
+        // The rest: one search out from everything joined through n's free cells; each part it touches gets a passage
+        // back along the search and joins, and the search goes on from it too (nearest parts first).
         var items = new List<(int Item, int Cell, LayoutNode? Child)>();
         foreach (var (c, w) in wayItem) items.Add((w, c, null));
         foreach (var (ch, k) in childItem) items.Add((k, -1, ch));
-        var failed = new HashSet<int>();
-        for (int x = 0; x < items.Count; x++)
-        {
-            int root = uf.Find(items[x].Item);
-            if (root == uf.Find(outside) || failed.Contains(root)) continue;
-            // Every cell of this group, and the free cells round it it could start from.
-            var starts = new Dictionary<int, int>(); // free cell -> the group's cell it opens into
-            foreach (var (it, c, ch) in items)
-            {
-                if (uf.Find(it) != root) continue;
-                if (ch == null) AddStarts(n, c, starts);
-                else foreach (int cc in ch.Cells) if (sp.Owner[cc] == ch.Id) AddStarts(n, cc, starts);
-            }
-            if (!Passage(n, starts, c => ItemAt(c) is int ic and >= 0 && uf.Find(ic) == uf.Find(outside), out var path, out int from, out int to))
-            {
-                failed.Add(root);
-                var group = items.Where(it => uf.Find(it.Item) == root).ToList();
-                if (group.All(it => it.Child is { IsRoom: true }))
-                {
-                    // Only rooms, walled in where nothing reaches: leave them out (their cells go back to n, as rock).
-                    var gone = new HashSet<int>();
-                    foreach (var (_, _, ch) in group)
-                    {
-                        foreach (int c in ch!.Cells) { sp.Owner[c] = n.Id; sp.Use[c] = CellUse.Free; gone.Add(c); }
-                        ch.Dropped = true;
-                        n.Children.Remove(ch);
-                        n.Node.Children.Remove(ch.Node);
-                    }
-                    n.Doors.RemoveAll(d => gone.Contains(d.A) || gone.Contains(d.B));
-                    continue;
-                }
-                Failures.Add((n, items[x].Cell >= 0 ? items[x].Cell : items[x].Child!.Cells[0]));
-                continue;
-            }
-            foreach (int c in path)
-            {
-                sp.Use[c] = CellUse.Hall;
-                int w = uf.Add();
-                wayItem[c] = w;
-                items.Add((w, c, null));
-            }
-            for (int k = 1; k < path.Count; k++)
-                if (Math.Abs(path[k] - path[k - 1]) == sp.N) sp.AddShaft(path[k], path[k - 1]);
-            for (int k = 0; k < path.Count; k++)
-            {
-                if (k > 0) uf.Union(wayItem[path[k]], wayItem[path[k - 1]]);
-                // (and any of n's ways it runs beside)
-                for (int d = 0; d < 4; d++)
-                    if (sp.Step(path[k], d) is int e and >= 0 && wayItem.TryGetValue(e, out int we)) uf.Union(wayItem[path[k]], we);
-            }
-            Join(n, path[0], from);
-            uf.Union(wayItem[path[0]], ItemAt(from));
-            Join(n, path[^1], to);
-            uf.Union(wayItem[path[^1]], ItemAt(to));
-        }
-    }
+        if (items.All(it => uf.Find(it.Item) == uf.Find(outside))) return;
 
-    /// <summary>The free cells next to cell c (of n's way or child) that a passage can start from, and open into c.</summary>
-    private void AddStarts(LayoutNode n, int c, Dictionary<int, int> starts)
-    {
-        for (int d = 0; d < 6; d++)
-        {
-            int e = Space.Step(c, d);
-            if (e < 0 || starts.ContainsKey(e) || !IsFree(n, e) || !IsInner(n, e)) continue;
-            // (as if e were already a way)
-            Space.Use[e] = CellUse.Hall;
-            bool ok = Join(n, e, c, apply: false);
-            Space.Use[e] = CellUse.Free;
-            if (ok) starts[e] = c;
-        }
-    }
-
-    /// <summary>The shortest run of n's free inner cells from one of <paramref name="starts"/> to a cell beside one that
-    /// <paramref name="joined"/> holds for (and can be opened into it): across costs a cell, down or up a layer's height.</summary>
-    private bool Passage(LayoutNode n, Dictionary<int, int> starts, Func<int, bool> joined, out List<int> path, out int from, out int to)
-    {
-        var sp = Space;
-        path = []; from = to = -1;
-        var dist = new Dictionary<int, float>();
-        var prev = new Dictionary<int, int>();
+        BeginSearch();
         var q = new PriorityQueue<int, float>();
-        foreach (var (s, _) in starts) { dist[s] = 0; prev[s] = -1; q.Enqueue(s, 0); }
-        int goal = -1, budget = 400_000;
+        // Each group of parts not joined yet, by its root.
+        var groups = new Dictionary<int, List<(int Item, int Cell, LayoutNode? Child)>>();
+        foreach (var it in items)
+        {
+            int r = uf.Find(it.Item);
+            if (r == uf.Find(outside)) continue;
+            if (!groups.TryGetValue(r, out var list)) groups[r] = list = [];
+            list.Add(it);
+        }
+        void From(IEnumerable<(int Item, int Cell, LayoutNode? Child)> parts)
+        {
+            // Start cells beside every cell of these parts.
+            foreach (var (_, c, ch) in parts)
+            {
+                if (ch == null) Seed(n, c, q);
+                else foreach (int cc in ch.Cells) if (sp.Owner[cc] == ch.Id) Seed(n, cc, q);
+            }
+        }
+        From(items.Where(it => uf.Find(it.Item) == uf.Find(outside)).ToList());
+        int budget = 8 * n.Cells.Count + 100_000;
         while (q.TryDequeue(out int c, out float dc) && budget-- > 0)
         {
-            if (dc > dist[c]) continue;
-            // Can it open into something already joined?
+            if (dc > Dist(c) || !IsFree(n, c)) continue;
+            // Does it touch a part not joined yet?
+            int to = -1;
             sp.Use[c] = CellUse.Hall;
-            for (int d = 0; d < 6 && goal < 0; d++)
+            for (int d = 0; d < 6 && to < 0; d++)
             {
                 int e = sp.Step(c, d);
-                if (e >= 0 && joined(e) && Join(n, c, e, apply: false)) { goal = c; to = e; }
+                if (ItemAt(e) is int ie and >= 0 && uf.Find(ie) != uf.Find(outside) && Join(n, c, e, apply: false)) to = e;
             }
             sp.Use[c] = CellUse.Free;
-            if (goal >= 0) break;
+            if (to >= 0)
+            {
+                // The passage: back along the search to where it set out (or to a passage made since).
+                var path = new List<int>();
+                int from = -1;
+                for (int x = c; ; x = _prev[x])
+                {
+                    if (!IsFree(n, x)) { from = x; break; }
+                    path.Add(x);
+                    if (_prev[x] < 0) { from = _from[x]; break; }
+                }
+                int joinedTo = ItemAt(to);
+                int pathStart = items.Count;
+                foreach (int x in path)
+                {
+                    sp.Use[x] = CellUse.Hall;
+                    int w = uf.Add();
+                    wayItem[x] = w;
+                    items.Add((w, x, null));
+                }
+                for (int k = 1; k < path.Count; k++)
+                    if (Math.Abs(path[k] - path[k - 1]) == sp.N) sp.AddShaft(path[k], path[k - 1]);
+                for (int k = 0; k < path.Count; k++)
+                {
+                    if (k > 0) uf.Union(wayItem[path[k]], wayItem[path[k - 1]]);
+                    // (and any of n's ways it runs beside)
+                    for (int d = 0; d < 4; d++)
+                        if (sp.Step(path[k], d) is int e and >= 0 && wayItem.TryGetValue(e, out int we)) uf.Union(wayItem[path[k]], we);
+                }
+                Join(n, path[^1], from);
+                uf.Union(wayItem[path[^1]], ItemAt(from));
+                Join(n, path[0], to);
+                uf.Union(wayItem[path[0]], joinedTo);
+                // Search on from the passage and the parts it joined.
+                From(items.Skip(pathStart));
+                foreach (var (r, parts) in groups.ToList())
+                    if (uf.Find(parts[0].Item) == uf.Find(outside)) { From(parts); groups.Remove(r); }
+                if (groups.Count == 0) return;
+                continue;
+            }
             for (int d = 0; d < 6; d++)
             {
                 int e = sp.Step(c, d);
                 if (e < 0 || !IsFree(n, e) || !IsInner(n, e)) continue;
                 float de = dc + (d < 4 ? Cell : Pitch);
-                if (dist.TryGetValue(e, out float old) && old <= de) continue;
-                dist[e] = de; prev[e] = c; q.Enqueue(e, de);
+                if (de >= Dist(e)) continue;
+                Label(e, de, c, -1);
+                q.Enqueue(e, de);
             }
         }
-        if (goal < 0) return false;
-        for (int c = goal; c >= 0; c = prev[c]) path.Add(c);
-        path.Reverse();
-        from = starts[path[0]];
-        return true;
+
+        // What the search never reached.
+        foreach (var group in groups.Values)
+        {
+            var (_, cell, child) = group[0];
+            if (group.All(it => it.Child == null) && !group.Any(it => n.Ports.Any(p => p.Cell == it.Cell)))
+            {
+                // Only ways, with no room or port on them: a dead end nothing reaches, so filled back in.
+                foreach (var (_, c, _) in group)
+                {
+                    sp.Use[c] = CellUse.Free;
+                    sp.Shafts.Remove(c);
+                    sp.Shafts.Remove(c - sp.N);
+                }
+                continue;
+            }
+            if (group.All(it => it.Child is { IsRoom: true }))
+            {
+                // Only rooms, walled in where nothing reaches: leave them out (their cells go back to n, as rock).
+                var gone = new HashSet<int>();
+                foreach (var (_, _, ch) in group)
+                {
+                    foreach (int c in ch!.Cells) { sp.Owner[c] = n.Id; sp.Use[c] = CellUse.Free; gone.Add(c); }
+                    ch.Dropped = true;
+                    n.Children.Remove(ch);
+                    n.Node.Children.Remove(ch.Node);
+                }
+                n.Doors.RemoveAll(d => gone.Contains(d.A) || gone.Contains(d.B));
+                continue;
+            }
+            Failures.Add((n, cell >= 0 ? cell : child!.Cells[0]));
+        }
+    }
+
+    // Search scratch, kept between searches: a cell's values count only if its stamp is this search's.
+    private float[] _dist = [];
+    private int[] _prev = [], _from = [], _stamp = [];
+    private int _search;
+
+    private void BeginSearch()
+    {
+        if (_stamp.Length != Space.Owner.Length)
+        {
+            int n = Space.Owner.Length;
+            _dist = new float[n]; _prev = new int[n]; _from = new int[n]; _stamp = new int[n];
+            _search = 0;
+        }
+        _search++;
+    }
+
+    private float Dist(int c) => _stamp[c] == _search ? _dist[c] : float.PositiveInfinity;
+
+    private void Label(int c, float dist, int prev, int from)
+    {
+        _stamp[c] = _search;
+        _dist[c] = dist; _prev[c] = prev; _from[c] = from;
+    }
+
+    /// <summary>The free cells next to cell c (of n's way or child) that a passage could start from and open into c:
+    /// search starts, at distance 0.</summary>
+    private void Seed(LayoutNode n, int c, PriorityQueue<int, float> q)
+    {
+        for (int d = 0; d < 6; d++)
+        {
+            int e = Space.Step(c, d);
+            if (e < 0 || Dist(e) == 0 || !IsFree(n, e) || !IsInner(n, e)) continue;
+            // (as if e were already a way)
+            Space.Use[e] = CellUse.Hall;
+            bool ok = Join(n, e, c, apply: false);
+            Space.Use[e] = CellUse.Free;
+            if (!ok) continue;
+            Label(e, 0, -1, c);
+            q.Enqueue(e, 0);
+        }
     }
 
     // ---- Entrances

@@ -57,6 +57,9 @@ static class LayoutReport
         }
         Console.WriteLine();
         Console.WriteLine($"Boxes with no room found (left out) {t.Unplaced.Count}");
+        if (Environment.GetEnvironmentVariable("RUINS_DEBUG") != null)
+            foreach (var (fn, fc) in t.Failures)
+                Console.WriteLine($"  join failed in {fn}: cell {fc} layer {sp.LayerOf(fc)} ({sp.IOf(fc)}, {sp.JOf(fc)}) is {t.NodeOf(fc)} {sp.Use[fc]}, free cells in node {fn.Cells.Count(c => t.IsFree(fn, c))}; {Piece(t, fc)}");
         Console.WriteLine($"Entrances {sp.Entrances.Count}, shafts {sp.Shafts.Count}, rooms dropped (walled in) {t.Nodes.Count(n => n.Dropped)}, other joins that found no way {t.FailedJoins}");
         Console.WriteLine($"Reachable from the entrances: {reach.RoomsReached:N0} of {reach.Rooms:N0} rooms ({100 * reach.RoomShare:0.0}%), " +
                           $"{reach.WaysReached:N0} of {reach.WayCells:N0} way cells");
@@ -83,6 +86,28 @@ static class LayoutReport
             Console.WriteLine($"Exposure: {exposed} of {boxes} way and room boxes not fully under the worn ground at a corner or middle");
         }
         return 0;
+    }
+
+    /// <summary>Debug: the 6-connected piece of the ruin's cells (any owner) cell c is in: its size, and whether it has an
+    /// entrance; and within node-owned cells of the same node subtree.</summary>
+    static string Piece(TreeLayout t, int c0)
+    {
+        var sp = t.Space;
+        var ents = sp.Entrances.ToHashSet();
+        var seen = new HashSet<int> { c0 };
+        var q = new Queue<int>();
+        q.Enqueue(c0);
+        bool ent = false;
+        while (q.TryDequeue(out int c))
+        {
+            if (ents.Contains(c)) ent = true;
+            for (int d = 0; d < 6; d++)
+            {
+                int e = sp.Step(c, d);
+                if (e >= 0 && sp.Owner[e] >= 0 && seen.Add(e)) q.Enqueue(e);
+            }
+        }
+        return $"piece {seen.Count} cells, entrance {(ent ? "yes" : "NO")}";
     }
 }
 
