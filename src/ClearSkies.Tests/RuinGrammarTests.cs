@@ -8,15 +8,18 @@ public class RuinGrammarTests
     private const string Small = """
         root: Town
         types:
-          Town:   { style: grow, areaPerPerson: 10 }
+          Town:   { style: grow }
+          Ward:   { style: grow, serves: [100, 300] }
           Square: { }
-          House:  { style: split, size: { w: [10, 10], d: [10, 10], h: [5, 5] } }
+          House:  { style: grow, size: { w: [10, 10], d: [10, 10], h: [5, 5] } }
           Room:   { size: { w: [4, 4], d: [4, 4], h: [5, 5] } }
         rules:
           - type: Town
             children:
-              - { type: Square, share: 0.2, count: [2, 2] }
-              - { type: House, fill: 0.8 }
+              - { type: Ward }
+              - { type: Square, count: [2, 2] }
+          - type: Ward
+            children: [ { type: House, per: 10 } ]
           - type: House
             children: [ { type: Room, count: [2, 2] } ]
         """;
@@ -24,7 +27,7 @@ public class RuinGrammarTests
     [Fact]
     public void TheGamesRulesLoadAndExpand()
     {
-        var root = RuinGrammar.LoadDefault().Expand(1337, 150_000, 16_000_000);
+        var root = RuinGrammar.LoadDefault().Expand(1337, 2_000);
         Assert.Equal("Town", root.Type.Name);
         Assert.All(root.All(), n => Assert.True(n.IsRoom || n.Style != null, $"{n.Type.Name} has children but no style"));
     }
@@ -33,60 +36,63 @@ public class RuinGrammarTests
     public void TheSameSeedGivesTheSameTree()
     {
         var grammar = RuinGrammar.LoadDefault();
-        Assert.Equal(grammar.Expand(7, 150_000, 16_000_000).Describe(full: true), grammar.Expand(7, 150_000, 16_000_000).Describe(full: true));
+        Assert.Equal(grammar.Expand(7, 5_000).Describe(full: true), grammar.Expand(7, 5_000).Describe(full: true));
     }
 
     [Fact]
-    public void ATownHasResidentialAndBazaarDistrictsThatAskForRoomsAndHalls()
+    public void ATownsDistrictsServeEveryoneAndAskForRoomsPerPerson()
     {
-        var town = RuinGrammar.LoadDefault().Expand(1, 150_000, 16_000_000);
-        Assert.Equal(6_000_000, town.Area); // 150k people x 40
-        Assert.InRange(town.Children.Count(c => c.Type.Name == "Residential"), 3, 6);
-        Assert.InRange(town.Children.Count(c => c.Type.Name == "Bazaar"), 1, 3);
-        Assert.All(town.Children, d => Assert.Equal(d.Type.Name == "Bazaar" ? "MarketHall" : "Room", Assert.Single(d.Requests).Type.Name));
+        var town = RuinGrammar.LoadDefault().Expand(1, 2_000);
+        var bazaars = town.Children.Where(c => c.Type.Name == "Bazaar").ToList();
+        var homes = town.Children.Where(c => c.Type.Name == "Residential").ToList();
+        Assert.Equal(2_000, bazaars.Sum(d => d.Population));
+        Assert.Equal(2_000, homes.Sum(d => d.Population));
+        // A market hall per 100 people, a room per 6, counted exactly.
+        Assert.All(bazaars, d => Assert.Equal((int)Math.Ceiling(d.Population / 100.0), Assert.Single(d.Requests).Count));
+        Assert.All(homes, d => Assert.Equal((int)Math.Ceiling(d.Population / 6.0), Assert.Single(d.Requests).Count));
         Assert.All(town.Children, d => Assert.Empty(d.Children)); // layout places them
     }
 
     [Fact]
-    public void AreaIsThePopulationsNeedCappedByTheLand()
+    public void DistrictsAreSizedWithinTheirRangeAndTheLastOneTakesTheRest()
     {
         var grammar = RuinGrammar.Load(Small);
-        Assert.Equal(10_000, grammar.Expand(1, 1_000, 1_000_000).Area); // 1000 people x 10
-        Assert.Equal(5_000, grammar.Expand(1, 1_000, 5_000).Area);      // capped by the land
+        for (ulong seed = 0; seed < 20; seed++)
+        {
+            var wards = grammar.Expand(seed, 1_000).Children.Where(c => c.Type.Name == "Ward").ToList();
+            Assert.Equal(1_000, wards.Sum(w => w.Population));
+            Assert.All(wards, w => Assert.InRange(w.Population, 100, 300 + 99)); // (a last one under 100 joins the one before)
+        }
+        // Fewer people than a ward's least: one ward for them all.
+        Assert.Equal(50, Assert.Single(grammar.Expand(1, 50).Children, c => c.Type.Name == "Ward").Population);
     }
 
     [Fact]
-    public void FlexibleChildrenSplitTheirShareAndFixedSizeOnesWaitForLayout()
+    public void CountCopiesShareThePeopleAndFixedSizeOnesWaitForLayout()
     {
         var grammar = RuinGrammar.Load(Small);
-        var town = grammar.Expand(1, 1_000, 1_000_000);
-        Assert.Equal(2, town.Children.Count);
-        Assert.All(town.Children, sq => Assert.Equal(1_000, sq.Area)); // 20% of 10,000 over 2 squares
-        var house = Assert.Single(town.Requests);
-        Assert.Equal(0.8f, house.Fill);
+        var town = grammar.Expand(1, 1_000);
+        var squares = town.Children.Where(c => c.Type.Name == "Square").ToList();
+        Assert.Equal(2, squares.Count);
+        Assert.All(squares, s => Assert.Equal(500, s.Population));
+        var ward = town.Children.First(c => c.Type.Name == "Ward");
+        var houses = Assert.Single(ward.Requests);
+        Assert.Equal((int)Math.Ceiling(ward.Population / 10.0), houses.Count);
 
-        var placed = grammar.Place(town, house, 10, 10);
+        var placed = grammar.Place(ward, houses, 10, 10);
         Assert.Equal(100, placed.Area);
-        Assert.Same(town, placed.Parent);
-        Assert.Equal(2, Assert.Single(placed.Requests).Count.Min); // a house asks for 2 rooms
-    }
-
-    [Fact]
-    public void ANodeTooSmallForAnyRuleIsLeftAsARoom()
-    {
-        // 50 people x 10 = 500 blocks², room for a house (100) in 80% of it; 5 people's 50 blocks² isn't.
-        var grammar = RuinGrammar.Load(Small);
-        Assert.False(grammar.Expand(1, 50, 1_000_000).IsRoom);
-        Assert.True(grammar.Expand(1, 5, 1_000_000).IsRoom);
+        Assert.Same(ward, placed.Parent);
+        Assert.Equal(2, Assert.Single(placed.Requests).Count); // a house asks for 2 rooms
     }
 
     [Theory]
-    [InlineData("root: S\ntypes: { S: {} }\nrules: [ { type: S, children: [ { type: Nope, share: 1 } ] } ]", "no type 'Nope'")]
-    [InlineData("root: S\ntypes: { S: {}, A: {} }\nrules: [ { type: S, children: [ { type: A, share: 0.7 }, { type: A, share: 0.7 } ] } ]", "over 1")]
-    [InlineData("root: S\ntypes: { S: {}, A: {} }\nrules: [ { type: S, children: [ { type: A, share: 1 } ] }, { type: A, children: [ { type: S, share: 1 } ] } ]", "contains itself")]
+    [InlineData("root: S\ntypes: { S: {} }\nrules: [ { type: S, children: [ { type: Nope } ] } ]", "no type 'Nope'")]
+    [InlineData("root: S\ntypes: { S: {}, A: {} }\nrules: [ { type: S, children: [ { type: A } ] }, { type: A, children: [ { type: S } ] } ]", "contains itself")]
     [InlineData("root: S\ntypes: { A: {} }\nrules: []", "root 'S'")]
-    [InlineData("root: S\ntypes: { S: {}, A: { size: { w: [1, 2], d: [1, 2], h: [1, 2] } } }\nrules: [ { type: S, children: [ { type: A, share: 0.5 } ] } ]", "use fill or count")]
-    [InlineData("root: S\ntypes: { S: {}, A: {} }\nrules: [ { type: S, children: [ { type: A, fill: 0.5 } ] } ]", "use share")]
+    [InlineData("root: S\ntypes: { S: {}, A: { size: { w: [1, 2], d: [1, 2], h: [1, 2] } } }\nrules: [ { type: S, children: [ { type: A } ] } ]", "needs per or count")]
+    [InlineData("root: S\ntypes: { S: {}, A: { size: { w: [1, 2], d: [1, 2], h: [1, 2] } } }\nrules: [ { type: S, children: [ { type: A, serves: [1, 2] } ] } ]", "use per or count")]
+    [InlineData("root: S\ntypes: { S: {}, A: {} }\nrules: [ { type: S, children: [ { type: A, per: 5 } ] } ]", "per is for fixed-size")]
+    [InlineData("root: S\ntypes: { S: {}, A: { serves: [0, 5] } }\nrules: []", "at least 1 person")]
     public void BadRulesSayWhatsWrong(string yaml, string message)
     {
         var e = Assert.Throws<FormatException>(() => RuinGrammar.Load(yaml));

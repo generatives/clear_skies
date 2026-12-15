@@ -32,25 +32,26 @@ public sealed class GrammarRuin
         (SiteTime, ExpandTime, LayoutTime, CarveTime) = (times[0], times[1], times[2], times[3]);
     }
 
-    /// <summary>The ruin on island <paramref name="island"/> of the sample, for <paramref name="population"/> people.</summary>
+    /// <summary>The ruin on island <paramref name="island"/> of the sample, for <see cref="RuinSettings.Population"/> people.</summary>
     public static GrammarRuin Build(LandmassSample sample, int island, RuinSettings settings, RuinGrammar grammar)
     {
         var sw = Stopwatch.StartNew();
         var times = new TimeSpan[4];
+        // The tree first: what the people need sets how much rock to take.
+        ulong seed = Mix(Mix(sample.Seed, (ulong)(uint)sample.Landmass.X << 32 | (uint)sample.Landmass.Z), (ulong)island);
+        var root = grammar.Expand(seed, settings.Population);
+        long need = TreeLayout.CellsFor(root);
+        times[1] = sw.Elapsed; sw.Restart();
+
         var siteSettings = new RuinSettings
         {
-            Population = settings.Population, AreaPerPerson = grammar.Root.AreaPerPerson ?? settings.AreaPerPerson,
+            Population = settings.Population, Area = need * RuinSpace.Cell * RuinSpace.Cell,
             MaxFloors = settings.MaxFloors, Aspect = settings.Aspect, GapCost = settings.GapCost,
             PieceEntranceArea = settings.PieceEntranceArea, Roughness = settings.Roughness, FloorShare = FloorShare,
         };
         var site = RuinSite.Build(sample, island, siteSettings);
         var space = RuinSpace.Of(site);
         times[0] = sw.Elapsed; sw.Restart();
-
-        long cells = space.Owner.LongCount(o => o == 0);
-        ulong seed = Mix(Mix(sample.Seed, (ulong)(uint)sample.Landmass.X << 32 | (uint)sample.Landmass.Z), (ulong)island);
-        var root = grammar.Expand(seed, settings.Population, cells * RuinSpace.Cell * RuinSpace.Cell);
-        times[1] = sw.Elapsed; sw.Restart();
 
         var layout = TreeLayout.Run(space, grammar, root, site.Entrances.Select(e => space.Index(e.Floor, e.Cell % site.Nx, e.Cell / site.Nx)));
         times[2] = sw.Elapsed; sw.Restart();

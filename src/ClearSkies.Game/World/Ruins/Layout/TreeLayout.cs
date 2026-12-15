@@ -10,6 +10,9 @@ public interface ILayoutStyle
     /// requests ask and fit), and carves the node's own ways. Ports on the node's wall it can't use itself it hands on to
     /// the child that owns their cell. Whatever it leaves unconnected, <see cref="TreeLayout"/> joins up after it.</summary>
     void Place(TreeLayout layout, LayoutNode node, Rng rng);
+
+    /// <summary>Cells it takes per cell of the boxes it places: room for its ways and the gaps between boxes.</summary>
+    float Spread { get; }
 }
 
 /// <summary>
@@ -61,9 +64,7 @@ public sealed class TreeLayout
         while (todo.TryPop(out var n))
         {
             if (n.IsRoom || n.Node.IsRoom) continue;
-            var style = n.Node.Style ?? "grow";
-            if (!Styles.TryGetValue(style, out var s)) throw new InvalidOperationException($"No layout style '{style}' (for {n.Node.Type.Name})");
-            s.Place(t, n, new Rng(n.Node.Seed ^ 0x1A_9007UL));
+            StyleOf(n.Node).Place(t, n, new Rng(n.Node.Seed ^ 0x1A_9007UL));
             foreach (var ch in n.Children)
                 if (!ch.IsRoom)
                 {
@@ -75,6 +76,31 @@ public sealed class TreeLayout
         }
         t.Time = sw.Elapsed;
         return t;
+    }
+
+    /// <summary>The style that lays n out.</summary>
+    public static ILayoutStyle StyleOf(RuinNode n)
+    {
+        var name = n.Style ?? "grow";
+        return Styles.TryGetValue(name, out var s) ? s : throw new InvalidOperationException($"No layout style '{name}' (for {n.Type.Name})");
+    }
+
+    /// <summary>Extra room a node leaves round its flexible children, for the passages between them.</summary>
+    public const float Between = 1.1f;
+
+    /// <summary>The cells node n needs: its boxes at their middle size, spread by its style, and its flexible children's
+    /// needs with room between them.</summary>
+    public static long CellsFor(RuinNode n)
+    {
+        if (n.Type.IsRoom || n.Rule == null) return 0;
+        double boxes = 0;
+        foreach (var r in n.Requests)
+        {
+            var s = r.Type.Size!;
+            boxes += r.Count * (double)Math.Max(1, s.W.Mid / Cell) * Math.Max(1, s.D.Mid / Cell) * Math.Max(1, (s.H.Mid + Pitch - 1) / Pitch);
+        }
+        double kids = n.Children.Where(c => c.Type.Size == null).Sum(c => (double)CellsFor(c));
+        return (long)Math.Ceiling(boxes * (boxes > 0 ? StyleOf(n).Spread : 1) + kids * Between);
     }
 
     // ---- Cells
@@ -119,15 +145,16 @@ public sealed class TreeLayout
     // ---- Boxes
 
     /// <summary>A box for one of <paramref name="request"/>'s children: size in cells and layers picked in its type's
-    /// range, the room's height growing with its floor.</summary>
-    public static (int W, int D, int Layers, int Height) PickSize(RuleChild request, Rng rng)
+    /// range (or the least it can be), the room's height growing with its floor.</summary>
+    public static (int W, int D, int Layers, int Height) PickSize(Request request, Rng rng, bool least = false)
     {
         var s = request.Type.Size!;
         int Cells(IntRange r)
         {
             int lo = Math.Max(1, (r.Min + Cell - 1) / Cell), hi = Math.Max(lo, r.Max / Cell);
-            return rng.Int(lo, hi);
+            return least ? lo : rng.Int(lo, hi);
         }
+        if (least) return (Cells(s.W), Cells(s.D), Math.Max(1, (s.H.Min + Pitch - 1) / Pitch), Math.Max(4, s.H.Min));
         int w = Cells(s.W), d = Cells(s.D);
         float t = s.W.Max * s.D.Max <= s.W.Min * s.D.Min ? 0.5f
             : Math.Clamp((w * d * Cell * Cell - s.W.Min * s.D.Min) / (float)(s.W.Max * s.D.Max - s.W.Min * s.D.Min), 0, 1);
@@ -148,7 +175,7 @@ public sealed class TreeLayout
     }
 
     /// <summary>Makes a child of n for <paramref name="request"/> in box b (which must fit).</summary>
-    public LayoutNode PlaceBox(LayoutNode n, RuleChild request, CellBox b)
+    public LayoutNode PlaceBox(LayoutNode n, Request request, CellBox b)
     {
         var node = Grammar.Place(n.Node, request, b.Width * Cell, b.Depth * Cell);
         var ch = AddChild(n, node, b);

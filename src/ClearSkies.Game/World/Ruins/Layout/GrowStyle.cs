@@ -17,6 +17,8 @@ public sealed class GrowStyle : ILayoutStyle
     /// <summary>Of the pairs of children that touch beyond those needed to join them all, the share that get a way through.</summary>
     public const float ExtraLinks = 0.35f;
 
+    public float Spread => 2f;
+
     public void Place(TreeLayout t, LayoutNode n, Rng rng)
     {
         var kids = n.Node.Children.Select(c => t.AddChild(n, c)).ToList();
@@ -49,8 +51,20 @@ public sealed class GrowStyle : ILayoutStyle
         var free = n.Cells.Where(c => t.IsFree(n, c)).ToList();
         if (free.Count == 0) return;
         // Seeds: the first kid at n's first port (so whoever comes first in the rules has the way in), the rest each as
-        // far as can be from those before (among a sample of cells).
-        var sample = new List<int>(free);
+        // far as can be from those before, among a sample of cells well inside n (not in some pocket of rock).
+        var depth = new Dictionary<int, int>();
+        var bq = new Queue<int>();
+        foreach (int c in free)
+            for (int d = 0; d < 6; d++)
+                if (!t.IsFree(n, sp.Step(c, d))) { depth[c] = 0; bq.Enqueue(c); break; }
+        while (bq.TryDequeue(out int c))
+            for (int d = 0; d < 6; d++)
+            {
+                int e = sp.Step(c, d);
+                if (e >= 0 && t.IsFree(n, e) && !depth.ContainsKey(e)) { depth[e] = depth[c] + 1; bq.Enqueue(e); }
+            }
+        int deepest = depth.Count > 0 ? depth.Values.Max() : 0;
+        var sample = free.Where(c => depth.GetValueOrDefault(c) >= deepest / 2).ToList();
         rng.Shuffle(sample);
         if (sample.Count > 3000) sample.RemoveRange(3000, sample.Count - 3000);
         var seeds = new List<int>();
@@ -71,7 +85,7 @@ public sealed class GrowStyle : ILayoutStyle
             for (int k = 0; k < sample.Count; k++) near[k] = Math.Min(near[k], Dist2(sample[k], sample[best]));
         }
 
-        var target = kids.Select(k => Math.Max(1L, k.Node.Area / (RuinSpace.Cell * RuinSpace.Cell))).ToArray();
+        var target = kids.Select(k => Math.Max(1L, TreeLayout.CellsFor(k.Node))).ToArray();
         var have = new long[kids.Count];
         var seen = new Dictionary<int, uint>();
         var q = new PriorityQueue<(int Cell, int Kid), float>();
@@ -173,13 +187,14 @@ public sealed class GrowStyle : ILayoutStyle
         int top = order.Min(sp.LayerOf);
         foreach (var r in n.Node.Requests)
         {
-            long want = r.Fill > 0 ? (long)(r.Fill * order.Count) : rng.Int(r.Count.Min, Math.Min(r.Count.Max, 100_000));
-            long got = 0;
+            int got = 0;
+            // (then, for any it couldn't fit, again at their least size)
+            for (int pass = 0; pass < 2; pass++)
             foreach (int c in order)
             {
-                if (got >= want) break;
+                if (got >= r.Count) break;
                 if (!t.IsFree(n, c)) continue;
-                var (w, d, layers, h) = TreeLayout.PickSize(r, rng);
+                var (w, d, layers, h) = TreeLayout.PickSize(r, rng, least: pass == 1);
                 int f = sp.LayerOf(c), bottom = top + (f - top) / layers * layers + layers - 1;
                 int i = sp.IOf(c), j = sp.JOf(c);
                 CellBox? fit = null;
@@ -192,7 +207,7 @@ public sealed class GrowStyle : ILayoutStyle
                 }
                 if (fit is not { } box) continue;
                 var room = t.PlaceBox(n, r, box);
-                got += r.Fill > 0 ? box.Width * box.Depth * box.Layers : 1;
+                got++;
                 OpenToNeighbours(t, n, room);
             }
         }

@@ -1,35 +1,39 @@
 # Ruin grammar: what a settlement holds (see RuinGrammar). Starter rules from the design doc
 # "Ruins grammar and 3D districts design"; numbers are first guesses to tune with tools/ClearSkies.Ruins --grammar.
 #
+# Everything follows from the population (--ruins population=N).
 # root: the type every settlement starts from.
 # types: every node type. style: the layout style that places its children (inherited when not set); size: box size
-#   ranges in blocks ([min, max] for w, d, h) for a fixed-size type (its parent's style picks the box); areaPerPerson:
-#   blocks² of floor per person, for a settlement type; entrance: yes / maybe / no (default).
-# rules: for a type, its children. A flexible type (no size) takes a share of the parent's floor area, split evenly
-#   among count: [min, max] copies (a random number). A fixed-size type is placed by the parent's style while laying
-#   it out: fill: f packs as many as fit in that fraction of the parent's area (count bounds it); without fill, count
-#   copies (default 1). Of a type's rules, one whose when holds and whose children fit is picked by weight.
-# A type with no rule is a room, carved empty. Styles connect the children they place.
+#   ranges in blocks ([min, max] for w, d, h) for a fixed-size type (its parent's style picks the box); serves:
+#   [min, max] people one of a flexible type (a district) serves; entrance: yes / maybe / no (default).
+# rules: for a type, its children.
+#   A flexible child (no size) serves some of the parent's people: the parent makes copies of sizes drawn from its
+#   serves range (the type's, or one given here) until everyone is served; or count: [min, max] copies share them.
+#   A fixed-size child is placed by the parent's style: per: n makes one for every n people the parent serves; or
+#   count: [min, max] copies.
+#   Of a type's rules, one whose when holds is picked by weight.
+# A type with no rule is a room, carved empty. Styles connect the children they place, and the rock the ruin takes is
+# what its rooms need, plus room for each style's ways.
 
 root: Town
 
 types:
-  Town:        { style: grow, entrance: yes, areaPerPerson: 40 }
-  Residential: { style: arterial, entrance: maybe }
-  Bazaar:      { style: grow, entrance: maybe }
+  Town:        { style: grow, entrance: yes }
+  Residential: { style: arterial, entrance: maybe, serves: [200, 1500] }
+  Bazaar:      { style: grow, entrance: maybe, serves: [300, 1000] }
   Room:        { size: { w: [12, 24], d: [12, 28], h: [6, 10] } }
   MarketHall:  { size: { w: [24, 48], d: [24, 48], h: [10, 16] } }
 
 rules:
   - type: Town
     children:
-      - { type: Bazaar,      share: 0.3, count: [1, 3] }
-      - { type: Residential, share: 0.7, count: [3, 6] }
+      - { type: Bazaar }
+      - { type: Residential }
 
   - type: Residential
     children:
-      - { type: Room, fill: 0.6 }
+      - { type: Room, per: 6 }
 
   - type: Bazaar
     children:
-      - { type: MarketHall, fill: 0.8 }
+      - { type: MarketHall, per: 100 }

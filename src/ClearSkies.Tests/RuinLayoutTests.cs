@@ -21,8 +21,7 @@ public class RuinLayoutTests
             int k = c % (Nx * Nz), i = k % Nx, j = k / Nx;
             return i >= 2 && j >= 2 && i < Nx - 2 && j < Nz - 2;
         });
-        long land = space.Owner.LongCount(o => o == 0) * RuinSpace.Cell * RuinSpace.Cell;
-        var root = grammar.Expand(seed, 150_000, land);
+        var root = grammar.Expand(seed, 2_000);
         return TreeLayout.Run(space, grammar, root, [space.Index(0, Nx / 2, Nz / 2)]);
     }
 
@@ -36,19 +35,22 @@ public class RuinLayoutTests
     {
         var t = Lay(seed);
         var reach = GrammarRuin.Reachable(t);
-        Assert.True(reach.Rooms > 500, $"only {reach.Rooms} rooms");
+        Assert.Equal(t.Nodes.Sum(n => n.Node.Requests.Sum(r => r.Count)), reach.Rooms); // all placed
         Assert.Equal(reach.Rooms, reach.RoomsReached);
         Assert.Equal(reach.WayCells, reach.WaysReached);
         Assert.Equal(0, t.FailedJoins);
     }
 
     [Fact]
-    public void TheTownHasBazaarsOfHallsAndResidentialDistrictsOfRooms()
+    public void EachDistrictGetsExactlyTheRoomsItsPeopleNeed()
     {
         var t = Lay(1337);
         var districts = t.Root.Children;
-        Assert.Contains(districts, d => d.Node.Type.Name == "Bazaar" && d.Children.Count(c => c.Node.Type.Name == "MarketHall") > 10);
-        Assert.Contains(districts, d => d.Node.Type.Name == "Residential" && d.Children.Count(c => c.Node.Type.Name == "Room") > 100);
+        Assert.Contains(districts, d => d.Node.Type.Name == "Bazaar");
+        Assert.Contains(districts, d => d.Node.Type.Name == "Residential");
+        foreach (var d in districts)
+        foreach (var r in d.Node.Requests)
+            Assert.Equal(r.Count, d.Children.Count(c => c.IsRoom && c.Node.Type == r.Type));
         // The way in is in the first district the rules name.
         Assert.Equal("Bazaar", t.NodeOf(t.Space.Entrances[0]).Node.Type.Name);
     }

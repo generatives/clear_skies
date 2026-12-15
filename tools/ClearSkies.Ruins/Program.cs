@@ -9,13 +9,13 @@ using ClearSkies.Game.Ruins;
 // generating them, and how good each layout is. Writes a map of the region and of every floor of every layout.
 //
 //   dotnet run -c Release --project tools/ClearSkies.Ruins -- [--seed 1337] [--cell 1 -1] [--aspect 2] [--gap-cost 8] [--roughness 0.7] [--piece-entrance 40000]
-//       [--population 15000] [--area-per-person 40] [--max-floors 40] [--island 0] [--model all|grid|arterial|hub|spine] [--gen-sample 200]
+//       [--population 2000] [--area-per-person 40] [--max-floors 40] [--island 0] [--model all|grid|arterial|hub|spine] [--gen-sample 200]
 //       [--out ruins-out] [--in-world]
-//   ... -- --grammar [--rules path.yaml] [--population 15000] [--land 16000000] [--seed 1337] [--full]
-//   ... -- --layout [--rules path.yaml] [--population 15000] [--cell 1 -1] [--island 0] [--worn]
+//   ... -- --grammar [--rules path.yaml] [--population 2000] [--seed 1337] [--full]
+//   ... -- --layout [--rules path.yaml] [--population 2000] [--cell 1 -1] [--island 0] [--worn]
 //
-// --grammar expands the ruin grammar (see ClearSkies.Game.Ruins.Grammar) for a settlement of that population on that
-// much land (blocks²) and prints its tree (--full: every node, not one of each run), node counts and timing; then stops.
+// --grammar expands the ruin grammar (see ClearSkies.Game.Ruins.Grammar) for a settlement of that population and prints
+// its tree (--full: every node, not one of each run), node counts, the rock it needs and timing; then stops.
 // --layout builds the grammar ruin (see ClearSkies.Game.Ruins.Layout) on the landmass and reports timing, districts,
 // reachability and carving cost; --worn samples the ground as the game wears it (slow: erosion) and checks none shows.
 // --in-world also generates real chunks through the game's generator with ruins on (see RuinWorld) and draws an upright
@@ -30,7 +30,6 @@ var settings = new RuinSettings();
 string model = "all", outDir = "ruins-out";
 bool inWorld = false, grammar = false, full = false, layout = false, worn = false;
 string? rulesPath = null;
-long land = 16_000_000;
 int genSample = 200, island = 0;
 for (int a = 0; a < args.Length; a++)
 {
@@ -52,7 +51,6 @@ for (int a = 0; a < args.Length; a++)
         case "--in-world": inWorld = true; break;
         case "--grammar": grammar = true; break;
         case "--rules": rulesPath = args[++a]; break;
-        case "--land": land = long.Parse(args[++a]); break;
         case "--full": full = true; break;
         case "--layout": layout = true; break;
         case "--worn": worn = true; break;
@@ -78,7 +76,7 @@ for (int a = 0; a < args.Length; a++)
         default: Console.Error.WriteLine($"Unknown argument {args[a]}"); return 1;
     }
 }
-if (grammar) return GrammarReport.Run(rulesPath, seed, settings.Population, land, full);
+if (grammar) return GrammarReport.Run(rulesPath, seed, settings.Population, full);
 var landmass = cell ?? HeartGrid.Landmass(seed, 11250f, -6250f);
 if (layout) return LayoutReport.Run(seed, landmass, island, settings, rulesPath, worn);
 Directory.CreateDirectory(outDir);

@@ -7,7 +7,7 @@ namespace ClearSkies.Game.Ruins;
 public sealed class RuinSettings
 {
     /// <summary>Stand-in for the population stages: the ruin needs Population × AreaPerPerson blocks² of floor.</summary>
-    public int Population = 15_000;
+    public int Population = 2_000;
     public float AreaPerPerson = 40f;
     /// <summary>Deepest it goes, in floors below the top floor.</summary>
     public int MaxFloors = 40;
@@ -25,6 +25,8 @@ public sealed class RuinSettings
     /// ends up as plots (about 0.45 where plots are packed, times RuinLayout.Fill's thinning, which leaves about 30% of
     /// plot spots bare); for the grammar, the share left after cells too near the surface or a gap drop out.</summary>
     public float FloorShare = 0.45f * 0.7f;
+    /// <summary>The floor it needs (blocks²), if not Population x AreaPerPerson.</summary>
+    public long? Area;
 }
 
 /// <summary>
@@ -185,7 +187,7 @@ public sealed class RuinSite
 
         // Growth, cheapest first, over (floor, cell) nodes. Each node's best cost so far and the gap cells run into it.
         float PlotShare = settings.FloorShare;
-        TargetArea = (long)(settings.Population * settings.AreaPerPerson);
+        TargetArea = settings.Area ?? (long)(settings.Population * settings.AreaPerPerson);
         float down = FloorPitch * settings.Aspect / 2, diag = MathF.Sqrt(2);
         // Smooth noise on the cost of each step, so the edge wanders instead of tracing an octagon.
         float Rough(int c, int f)

@@ -21,6 +21,8 @@ public sealed class ArterialStyle : ILayoutStyle
     /// <summary>No free cell is left further than this (cells) from a road, where a lane can reach it.</summary>
     public const int Gap = 4;
 
+    public float Spread => 2.3f;
+
     public void Place(TreeLayout t, LayoutNode n, Rng rng)
     {
         var sp = t.Space;
@@ -180,29 +182,27 @@ public sealed class ArterialStyle : ILayoutStyle
             for (int d = 0; d < 4; d++)
                 if (t.IsFree(n, sp.Step(c, d))) sides.Add((c, d));
         rng.Shuffle(sides);
-        long free = n.Cells.Count(c => t.IsFree(n, c));
         foreach (var r in n.Node.Requests)
         {
-            long want = r.Fill > 0 ? (long)(r.Fill * free) : rng.Int(r.Count.Min, Math.Min(r.Count.Max, 100_000));
-            long got = 0;
+            int got = 0;
+            // (then, for any it couldn't fit, again at their least size)
+            for (int pass = 0; pass < 2; pass++)
             foreach (var (road, dir) in sides)
             {
-                if (got >= want) break;
+                if (got >= r.Count) break;
                 int door = sp.Step(road, dir);
                 if (!t.IsFree(n, door)) continue;
-                var (w, d, layers, h) = TreeLayout.PickSize(r, rng);
+                var (w, d, layers, h) = TreeLayout.PickSize(r, rng, least: pass == 1);
                 CellBox? fit = null;
-                for (int attempt = 0; attempt < 4 && fit == null; attempt++)
+                for (int attempt = 0; attempt < 3 && fit == null; attempt++)
                 {
-                    if (attempt == 3) { w = Math.Max(1, (r.Type.Size!.W.Min + 3) / 4); d = Math.Max(1, (r.Type.Size.D.Min + 3) / 4); }
-                    int o = rng.Int(0, w - 1);
-                    var b = Box(sp, door, dir, w, d, o, sp.LayerOf(road), layers, h);
+                    var b = Box(sp, door, dir, w, d, rng.Int(0, w - 1), sp.LayerOf(road), layers, h);
                     if (t.Fits(n, b)) fit = b;
                 }
                 if (fit is not { } box) continue;
                 t.PlaceBox(n, r, box);
                 t.Join(n, road, door);
-                got += r.Fill > 0 ? box.Width * box.Depth * box.Layers : 1;
+                got++;
             }
         }
     }
