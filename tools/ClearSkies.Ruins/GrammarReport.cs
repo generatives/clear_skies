@@ -10,6 +10,7 @@ static class GrammarReport
         var sw = Stopwatch.StartNew();
         string path = rulesPath ?? RuinGrammar.DefaultPath;
         var grammar = RuinGrammar.Load(File.ReadAllText(path));
+        TreeLayout.CheckStyles(grammar);
         var loaded = sw.Elapsed;
         sw.Restart();
         var root = grammar.Expand(seed, population);

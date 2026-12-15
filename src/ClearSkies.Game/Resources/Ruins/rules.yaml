@@ -6,7 +6,8 @@
 #   (residential, commerce, ...) the settlement has to serve.
 # types: every node type. style: the layout style that places its children (inherited when not set); size: box size
 #   ranges in blocks ([min, max] for w, d, h) for a fixed-size type (its parent's style picks the box); cost: how many
-#   people of each resource one of it serves; entrance: yes / maybe / no (default).
+#   people of each resource one of it serves; entrance: yes / maybe / no (default); mergeBelow: for a flexible type, one
+#   holding fewer picks than this when growth ends hands them to the biggest of its type beside it (default 0: never).
 #   virtual: yes makes a placeholder: a place the settlement can still grow. It has rules but nothing else.
 #   Styles: grow (blobs and packed boxes), arterial (winding roads with rooms along them), split (for a fixed-size type
 #   made of rooms: cuts its box into one slice per room, with doors between).
@@ -24,8 +25,8 @@ root: Town
 
 types:
   Town:          { style: grow, entrance: yes, budget: { residential: 1, commerce: 1 } }
-  Residential:   { style: arterial, entrance: maybe }
-  Bazaar:        { style: grow, entrance: maybe }
+  Residential:   { style: arterial, entrance: maybe, mergeBelow: 10 }
+  Bazaar:        { style: grow, entrance: maybe, mergeBelow: 10 }
   Room:          { size: { w: [12, 24], d: [12, 28], h: [6, 10] }, cost: { residential: 6 } }
   MarketHall:    { size: { w: [24, 48], d: [24, 48], h: [10, 16] }, cost: { commerce: 100 } }
   # Places a settlement can still grow.

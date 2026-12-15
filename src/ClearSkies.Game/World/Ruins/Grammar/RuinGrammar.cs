@@ -36,6 +36,9 @@ public sealed class NodeType(string name)
     /// <summary>For a settlement type: its budget of each resource, per person of the population.</summary>
     public float[]? Budget { get; internal set; }
     public EntranceRule Entrance { get; internal set; }
+    /// <summary>For a flexible type: one with fewer picks than this (and no flexible nodes of its own) hands what it holds
+    /// to the biggest of its type beside it: too small to lay out sensibly, or to read as a place. 0 never merges.</summary>
+    public int MergeBelow { get; internal set; }
     public List<Rule> Rules { get; } = new();
     /// <summary>No rules: a room, carved empty.</summary>
     public bool IsRoom => Rules.Count == 0;
@@ -84,10 +87,6 @@ public sealed class RuinGrammar
     /// chosen in proportion to JoinBase + p, so big districts grow faster but a new one still fills.</summary>
     public const float JoinBase = 40;
 
-    /// <summary>Flexible nodes with fewer picks than this (beyond the biggest of their kind) hand them to the biggest one
-    /// of their type under the same parent: too small to lay out sensibly, or to read as a place.</summary>
-    public const int MergeBelow = 10;
-
     public IReadOnlyDictionary<string, NodeType> Types => _types;
     public NodeType Root { get; }
     /// <summary>The resource names budgets and costs are given in, in index order.</summary>
@@ -129,7 +128,8 @@ public sealed class RuinGrammar
         var types = new Dictionary<string, NodeType>();
         foreach (var (name, dto) in file.Types)
         {
-            var t = new NodeType(name) { Style = dto?.Style, Virtual = dto?.Virtual ?? false };
+            var t = new NodeType(name) { Style = dto?.Style, Virtual = dto?.Virtual ?? false, MergeBelow = dto?.MergeBelow ?? 0 };
+            if (t.MergeBelow < 0) throw new FormatException($"Ruin rules: {name}: mergeBelow {t.MergeBelow} is below 0");
             t.Entrance = (dto?.Entrance?.ToLowerInvariant()) switch
             {
                 null or "no" => EntranceRule.No,
@@ -152,6 +152,7 @@ public sealed class RuinGrammar
                 foreach (var (r, v) in budget)
                     t.Budget[resources.IndexOf(r)] = v >= 0 ? v : throw new FormatException($"Ruin rules: {name}: budget {r} {v} is below 0");
             }
+            if (t.MergeBelow > 0 && t.Size != null) throw new FormatException($"Ruin rules: {name}: only a flexible type merges");
             if (t.Virtual && (t.Size != null || t.Style != null || t.Budget != null || t.Entrance != EntranceRule.No))
                 throw new FormatException($"Ruin rules: {name}: a virtual type is only a placeholder; it has no size, cost, style, budget or entrance");
             types.Add(name, t);
@@ -304,7 +305,7 @@ public sealed class RuinGrammar
     /// spent as nodes are made: a rule is applied only if its cost fits, and, if <paramref name="spaceCost"/> is given,
     /// the space its fixed-size children take fits the <paramref name="space"/> left. Each step picks a rule by weight
     /// among those that could replace some virtual node, then one such node, leaning to parents that already hold more
-    /// (see <see cref="JoinBase"/>). Small districts then merge (<see cref="MergeBelow"/>) and empty ones go. The same
+    /// (see <see cref="JoinBase"/>). Small districts then merge (<see cref="NodeType.MergeBelow"/>) and empty ones go. The same
     /// seed gives the same tree.
     /// </summary>
     /// <param name="spaceCost">Space a fixed-size type's box takes in a flexible node, with its share of the ways round
@@ -313,7 +314,7 @@ public sealed class RuinGrammar
     {
         var g = new Growth(Root.Budget!.Select(b => (int)(b * population)).ToArray(), spaceCost, space, population);
         foreach (var v in _virtuals) g.Open[v] = new Places();
-        var root = new RuinNode(Root, null, seed, population);
+        var root = new RuinNode(Root, null, seed);
         Grow(root, g);
         var rng = new SplitMix64Rng(seed ^ 0x9_1C4E5UL);
         var rules = new List<Rule>();
@@ -373,7 +374,7 @@ public sealed class RuinGrammar
     /// grow (none in a fixed-size node: its box is set).</summary>
     private void Apply(Rule r, RuinNode parent, Growth g)
     {
-        var rng = new SplitMix64Rng(Mix(parent.Seed, (ulong)parent.Made + 0x5_17E5UL));
+        var rng = new SplitMix64Rng(SplitMix64Rng.Mix(parent.Seed, (ulong)parent.Made + 0x5_17E5UL));
         foreach (var c in r.Children)
         {
             int n = c.Count.Max <= c.Count.Min ? c.Count.Min : c.Count.Min + (int)(rng.NextUInt64() % (ulong)(c.Count.Max - c.Count.Min + 1));
@@ -385,7 +386,7 @@ public sealed class RuinGrammar
             }
             for (int i = 0; i < n; i++)
             {
-                var d = new RuinNode(c.Type, parent, Mix(parent.Seed, (ulong)parent.Made++), 0);
+                var d = new RuinNode(c.Type, parent, SplitMix64Rng.Mix(parent.Seed, (ulong)parent.Made++));
                 parent.Children.Add(d);
                 Charge(d, g);
                 Grow(d, g);
@@ -416,11 +417,11 @@ public sealed class RuinGrammar
         if (g.SpaceCost != null && node.Type.Size != null && parent.Type.Size == null) g.Used += g.SpaceCost(node.Type);
         if (node.Type.Cost is not { } cost) return;
         for (int k = 0; k < g.Left.Length; k++) g.Left[k] -= cost[k];
-        node.Population = cost.Sum();
+        node.Serves = cost.Sum();
         for (var n = parent; n != null; n = n.Parent)
         {
             n.Picks++;
-            if (n.Parent != null) n.Population += node.Population;
+            n.Serves += node.Serves;
             if (g.OpenIn.TryGetValue(n, out var here))
                 foreach (var o in here) if (o.Count > 0) g.Open[o.Type].Pull.Set(o.Slot, o.Pull);
         }
@@ -441,8 +442,8 @@ public sealed class RuinGrammar
         Apply(node.Rule, node, g);
     }
 
-    /// <summary>Flexible nodes holding fewer than <see cref="MergeBelow"/> picks and no flexible nodes of their own hand
-    /// what they hold to the biggest of their type beside them.</summary>
+    /// <summary>Flexible nodes holding fewer than their type's <see cref="NodeType.MergeBelow"/> picks and no flexible
+    /// nodes of their own hand what they hold to the biggest of their type beside them.</summary>
     private static void Merge(RuinNode n)
     {
         foreach (var group in n.Children.Where(c => c.Type.Size == null && c.Rule != null).GroupBy(c => c.Type).ToList())
@@ -450,13 +451,13 @@ public sealed class RuinGrammar
             var biggest = group.MaxBy(c => c.Picks)!;
             foreach (var small in group)
             {
-                if (small == biggest || small.Picks >= MergeBelow || small.Children.Any(c => c.Type.Size == null)) continue;
+                if (small == biggest || small.Picks >= small.Type.MergeBelow || small.Children.Any(c => c.Type.Size == null)) continue;
                 foreach (var c in small.Children) { c.Parent = biggest; biggest.Children.Add(c); }
                 small.Children.Clear();
                 biggest.Picks += small.Picks;
-                biggest.Population += small.Population;
+                biggest.Serves += small.Serves;
                 small.Picks = 0;
-                small.Population = 0;
+                small.Serves = 0;
             }
         }
         foreach (var c in n.Children) if (c.Type.Size == null) Merge(c);
@@ -476,14 +477,6 @@ public sealed class RuinGrammar
         foreach (var x in items)
             if ((pick -= weight(x)) < 0) return x;
         return items[^1];
-    }
-
-    private static ulong Mix(ulong seed, ulong k)
-    {
-        ulong z = seed + 0x9E3779B97F4A7C15UL * (k + 1);
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
-        return z ^ (z >> 31);
     }
 
     /// <summary>Weights in slots, with sums over powers of two (a Fenwick tree), so a slot is picked by weight in log time
@@ -548,6 +541,7 @@ public sealed class RuinGrammar
         public Dictionary<string, int>? Cost { get; set; }
         public Dictionary<string, float>? Budget { get; set; }
         public string? Entrance { get; set; }
+        public int? MergeBelow { get; set; }
     }
     private sealed class SizeDto
     {

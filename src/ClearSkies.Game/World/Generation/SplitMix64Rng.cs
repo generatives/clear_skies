@@ -20,4 +20,7 @@ public struct SplitMix64Rng
     public float NextFloat01() => (NextUInt64() >> 40) * (1f / (1 << 24));
 
     public float NextRange(float min, float max) => min + (max - min) * NextFloat01();
+
+    /// <summary>A seed for the k-th thing made from <paramref name="seed"/> (the k-th draw of a generator seeded with it).</summary>
+    public static ulong Mix(ulong seed, ulong k) => new SplitMix64Rng(seed + 0x9E3779B97F4A7C15UL * k).NextUInt64();
 }

@@ -136,6 +136,14 @@ public sealed class TreeLayout
         n.Node.Children.RemoveAll(c => c.Type.Size != null && !placed.Contains(c));
     }
 
+    /// <summary>Throws FormatException if a type in the rules names a style there isn't.</summary>
+    public static void CheckStyles(RuinGrammar grammar)
+    {
+        foreach (var t in grammar.Types.Values)
+            if (t.Style != null && !Styles.ContainsKey(t.Style))
+                throw new FormatException($"Ruin rules: {t.Name}: no layout style '{t.Style}' (there are {string.Join(", ", Styles.Keys)})");
+    }
+
     /// <summary>The style that lays n out.</summary>
     public static ILayoutStyle StyleOf(RuinNode n)
     {

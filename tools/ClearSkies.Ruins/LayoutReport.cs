@@ -43,7 +43,7 @@ static class LayoutReport
             long ways = own.Count(c => sp.Owner[c] == d.Id && RuinSpace.IsWay(sp.Use[c]));
             var layers = own.Select(sp.LayerOf).ToList();
             int asked = d.Node.Children.Count(c => c.Type.Size != null);
-            Console.WriteLine($"  {d.Node.Type.Name,-12} #{d.Id,-4} serves {d.Node.Population,6:N0}, {own.Count * 16 / 1e3,6:0} k blocks², layers {(layers.Count > 0 ? layers.Min() : 0)}-{(layers.Count > 0 ? layers.Max() : 0)}, " +
+            Console.WriteLine($"  {d.Node.Type.Name,-12} #{d.Id,-4} serves {d.Node.Serves,6:N0}, {own.Count * 16 / 1e3,6:0} k blocks², layers {(layers.Count > 0 ? layers.Min() : 0)}-{(layers.Count > 0 ? layers.Max() : 0)}, " +
                               $"{rooms,5} of {asked} rooms ({100.0 * roomCells / Math.Max(1, own.Count):0}% of it), ways {100.0 * ways / Math.Max(1, own.Count):0}%, " +
                               $"{d.Ports.Count} ports ({d.Ports.Count(p => p.Outside < 0)} to the surface)");
         }

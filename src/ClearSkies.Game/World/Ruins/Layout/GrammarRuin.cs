@@ -1,3 +1,4 @@
+using ClearSkies.Game.Generation;
 using System.Diagnostics;
 using ClearSkies.Game.Ruins.Grammar;
 
@@ -31,10 +32,11 @@ public sealed class GrammarRuin
     /// <summary>The ruin on island <paramref name="island"/> of the sample, for <see cref="RuinSettings.Population"/> people.</summary>
     public static GrammarRuin Build(LandmassSample sample, int island, RuinSettings settings, RuinGrammar grammar)
     {
+        TreeLayout.CheckStyles(grammar);
         var sw = Stopwatch.StartNew();
         var times = new TimeSpan[4];
         // The tree first: what the people need sets how much rock to take (with no limit on space yet).
-        ulong seed = Mix(Mix(sample.Seed, (ulong)(uint)sample.Landmass.X << 32 | (uint)sample.Landmass.Z), (ulong)island);
+        ulong seed = SplitMix64Rng.Mix(SplitMix64Rng.Mix(sample.Seed, (ulong)(uint)sample.Landmass.X << 32 | (uint)sample.Landmass.Z), (ulong)island);
         var root = grammar.Expand(seed, settings.Population);
         long need = TreeLayout.CellsFor(root);
         times[1] = sw.Elapsed; sw.Restart();
@@ -182,13 +184,5 @@ public sealed class GrammarRuin
         int ways = 0;
         for (int c = 0; c < sp.Use.Length; c++) if (sp.Owner[c] >= 0 && RuinSpace.IsWay(sp.Use[c])) ways++;
         return new Reach(rooms, layout.Nodes.Count(n => n.IsRoom && seenRoom.Contains(n.Id)), ways, seen.Count, seenRoom, seen);
-    }
-
-    private static ulong Mix(ulong seed, ulong k)
-    {
-        ulong z = seed + 0x9E3779B97F4A7C15UL * (k + 1);
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
-        return z ^ (z >> 31);
     }
 }

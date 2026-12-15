@@ -12,9 +12,8 @@ public sealed class RuinNode
     /// <summary>Its parent (changed only when a small district merges into a bigger one).</summary>
     public RuinNode? Parent { get; internal set; }
     public ulong Seed { get; }
-    /// <summary>The people it serves: the settlement's population for the root, the cost of everything picked in it for
-    /// a district, its own cost for a fixed-size node.</summary>
-    public long Population { get; internal set; }
+    /// <summary>The people it serves: its own cost and the cost of everything made under it.</summary>
+    public long Serves { get; internal set; }
     /// <summary>How many fixed-size children with a cost were made in it (and under it), so far.</summary>
     public int Picks { get; internal set; }
     /// <summary>Children made under it so far, for their seeds.</summary>
@@ -25,9 +24,9 @@ public sealed class RuinNode
     public Rule? Rule { get; internal set; }
     public List<RuinNode> Children { get; } = new();
 
-    internal RuinNode(NodeType type, RuinNode? parent, ulong seed, long population)
+    internal RuinNode(NodeType type, RuinNode? parent, ulong seed)
     {
-        Type = type; Parent = parent; Seed = seed; Population = population;
+        Type = type; Parent = parent; Seed = seed;
     }
 
     /// <summary>The style that places its children: its type's, else its parent's (null if none up the tree).</summary>
@@ -60,7 +59,7 @@ public sealed class RuinNode
     {
         sb.Append(' ', depth * 2).Append(Type.Name);
         if (copies > 1) sb.Append(" x").Append(copies).Append(" (first shown)");
-        sb.Append($"  serves {Population:N0}");
+        sb.Append($"  serves {Serves:N0}");
         if (!IsRoom) sb.Append($", style {Style ?? "-"}");
         sb.AppendLine();
         if (full)

@@ -137,6 +137,15 @@ public class RuinLayoutTests
         Assert.True(t.Unplaced.Count <= houses.Count / 50, $"{t.Unplaced.Count} of {houses.Count + t.Unplaced.Count} left out");
     }
 
+    [Fact]
+    public void AStyleNameThatIsntOneSaysSo()
+    {
+        var grammar = RuinGrammar.Load("root: S\ntypes: { S: { style: swirl, budget: { a: 1 } }, R: { size: { w: [4, 4], d: [4, 4], h: [4, 4] }, cost: { a: 1 } } }\nrules: [ { type: S, children: [ { type: R } ] } ]");
+        var e = Assert.Throws<FormatException>(() => TreeLayout.CheckStyles(grammar));
+        Assert.Contains("no layout style 'swirl'", e.Message);
+        TreeLayout.CheckStyles(RuinGrammar.LoadDefault());
+    }
+
     private static LayoutNode? District(TreeLayout t, int c)
     {
         var n = t.NodeOf(c);

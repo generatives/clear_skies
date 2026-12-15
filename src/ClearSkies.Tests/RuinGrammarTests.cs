@@ -10,7 +10,7 @@ public class RuinGrammarTests
         root: Town
         types:
           Town:       { style: grow, budget: { residential: 1 } }
-          Ward:       { style: grow }
+          Ward:       { style: grow, mergeBelow: 10 }
           Garrison:   { style: grow }
           House:      { style: split, size: { w: [10, 10], d: [10, 10], h: [5, 5] }, cost: { residential: 4 } }
           Barracks:   { size: { w: [20, 20], d: [20, 20], h: [5, 5] }, cost: { residential: 40 } }
@@ -67,7 +67,7 @@ public class RuinGrammarTests
         Assert.All(town.Children, d =>
         {
             Assert.NotEmpty(d.Children);
-            Assert.Equal(d.Children.Sum(r => r.Type.Cost!.Sum()), d.Population);
+            Assert.Equal(d.Children.Sum(r => r.Type.Cost!.Sum()), d.Serves);
         });
     }
 
@@ -145,7 +145,7 @@ public class RuinGrammarTests
         {
             Assert.Equal("Ward", h.Parent!.Type.Name);
             Assert.Equal(2, h.Children.Count(c => c.Type.Name == "Room")); // a house has 2 rooms
-            Assert.Equal(4, h.Population);
+            Assert.Equal(4, h.Serves);
         });
     }
 
@@ -194,6 +194,7 @@ public class RuinGrammarTests
     [InlineData("root: S\ntypes: { S: { budget: { a: 1 } }, V: { virtual: yes, style: grow } }\nrules: []", "only a placeholder")]
     [InlineData("root: S\ntypes: { S: { budget: { a: 1 } }, V: { virtual: yes } }\nrules: [ { type: S, children: [ { type: V } ] } ]", "virtual V has no rules")]
     [InlineData("root: S\ntypes: { S: { budget: { a: 1 } } }\nrules: [ { type: S, children: [] } ]", "no children")]
+    [InlineData("root: S\ntypes: { S: { budget: { a: 1 } }, R: { size: { w: [4, 4], d: [4, 4], h: [4, 4] }, mergeBelow: 3 } }\nrules: []", "only a flexible type merges")]
     public void BadRulesSayWhatsWrong(string yaml, string message)
     {
         var e = Assert.Throws<FormatException>(() => RuinGrammar.Load(yaml));
