@@ -6,13 +6,13 @@ namespace ClearSkies.Tests;
 public class RuinGrammarTests
 {
     // A town of wards, an optional garrison whose barracks house people too, and houses of two rooms.
-    private const string Small = """
+    internal const string Small = """
         root: Town
         types:
           Town:       { style: grow, budget: { residential: 1 } }
           Ward:       { style: grow }
           Garrison:   { style: grow }
-          House:      { style: grow, size: { w: [10, 10], d: [10, 10], h: [5, 5] }, cost: { residential: 4 } }
+          House:      { style: split, size: { w: [10, 10], d: [10, 10], h: [5, 5] }, cost: { residential: 4 } }
           Barracks:   { size: { w: [20, 20], d: [20, 20], h: [5, 5] }, cost: { residential: 40 } }
           Room:       { size: { w: [4, 4], d: [4, 4], h: [5, 5] } }
           MoreWards:  { virtual: yes }

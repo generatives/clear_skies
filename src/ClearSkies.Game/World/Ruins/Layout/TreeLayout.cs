@@ -34,6 +34,7 @@ public sealed class TreeLayout
     {
         ["grow"] = new GrowStyle(),
         ["arterial"] = new ArterialStyle(),
+        ["split"] = new SplitStyle(),
     };
 
     public RuinSpace Space { get; }
@@ -157,9 +158,16 @@ public sealed class TreeLayout
         return (long)Math.Ceiling(boxes > 0 ? boxes * StyleOf(n).Spread + StyleOf(n).BaseCells : 0) + (long)Math.Ceiling(kids * Between);
     }
 
-    /// <summary>Cells a box of middle size takes.</summary>
-    public static double BoxCells(BoxSize s) =>
-        (double)Math.Max(1, s.W.Mid / Cell) * Math.Max(1, s.D.Mid / Cell) * Math.Max(1, (s.H.Mid + Pitch - 1) / Pitch);
+    /// <summary>Cells a box of middle size takes, rounded to cells as <see cref="PickSize"/> rounds them.</summary>
+    public static double BoxCells(BoxSize s)
+    {
+        static double Mid(IntRange r)
+        {
+            int lo = Math.Max(1, (r.Min + Cell - 1) / Cell), hi = Math.Max(lo, r.Max / Cell);
+            return (lo + hi) / 2.0;
+        }
+        return Mid(s.W) * Mid(s.D) * Math.Max(1, (s.H.Mid + Pitch - 1) / Pitch);
+    }
 
     /// <summary>About what one more fixed-size <paramref name="type"/> adds to <see cref="CellsFor"/> of the root: its box,
     /// spread by the widest style, with room between for a district and the settlement over it. (A limit for the grammar,
@@ -488,9 +496,9 @@ public sealed class TreeLayout
                 }
                 continue;
             }
-            if (group.All(it => it.Child is { IsRoom: true }))
+            if (group.All(it => it.Child is { Box: not null }))
             {
-                // Only rooms, walled in where nothing reaches: leave them out (their cells go back to n, as rock).
+                // Only boxes, walled in where nothing reaches: leave them out (their cells go back to n, as rock).
                 var gone = new HashSet<int>();
                 foreach (var (_, _, ch) in group)
                 {

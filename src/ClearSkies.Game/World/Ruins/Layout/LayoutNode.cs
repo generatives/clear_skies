@@ -32,7 +32,7 @@ public sealed class LayoutNode
 
     internal LayoutNode(RuinNode node, int id, LayoutNode? parent) { Node = node; Id = id; Parent = parent; }
 
-    /// <summary>Dropped from the layout: a room nothing could reach (its cells went back to its parent).</summary>
+    /// <summary>Dropped from the layout: a box nothing could reach (its cells went back to its parent).</summary>
     public bool Dropped { get; internal set; }
     /// <summary>Carved as one room: a node with no children of its own.</summary>
     public bool IsRoom => Node.IsRoom && Box != null && !Dropped;

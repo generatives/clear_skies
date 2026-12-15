@@ -112,6 +112,31 @@ public class RuinLayoutTests
         }
     }
 
+    [Theory]
+    [InlineData(3UL)]
+    [InlineData(8UL)]
+    public void ASplitHouseIsCutIntoItsRoomsWithDoorsBetween(ulong seed)
+    {
+        // (the test grammar's houses are 10 x 10 blocks of two rooms, laid out by the split style)
+        var t = Lay(seed, RuinGrammar.Load(RuinGrammarTests.Small));
+        var houses = t.Nodes.Where(n => n.Node.Type.Name == "House" && !n.Dropped).ToList();
+        Assert.NotEmpty(houses);
+        foreach (var h in houses)
+        {
+            var b = h.Box!.Value;
+            Assert.Equal(2, h.Children.Count(c => c.IsRoom));
+            Assert.All(h.Children, r =>
+            {
+                var rb = r.Box!.Value;
+                Assert.True(rb.I0 >= b.I0 && rb.I1 <= b.I1 && rb.J0 >= b.J0 && rb.J1 <= b.J1 && rb.Bottom == b.Bottom, $"{r} outside {h}");
+            });
+        }
+        var reach = GrammarRuin.Reachable(t);
+        Assert.Equal(reach.Rooms, reach.RoomsReached);
+        // (grow packs a ward's 3 x 3 cell houses round its ways and may find no spot for a few)
+        Assert.True(t.Unplaced.Count <= houses.Count / 50, $"{t.Unplaced.Count} of {houses.Count + t.Unplaced.Count} left out");
+    }
+
     private static LayoutNode? District(TreeLayout t, int c)
     {
         var n = t.NodeOf(c);

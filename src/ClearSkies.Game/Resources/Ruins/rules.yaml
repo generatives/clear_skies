@@ -8,6 +8,8 @@
 #   ranges in blocks ([min, max] for w, d, h) for a fixed-size type (its parent's style picks the box); cost: how many
 #   people of each resource one of it serves; entrance: yes / maybe / no (default).
 #   virtual: yes makes a placeholder: a place the settlement can still grow. It has rules but nothing else.
+#   Styles: grow (blobs and packed boxes), arterial (winding roads with rooms along them), split (for a fixed-size type
+#   made of rooms: cuts its box into one slice per room, with doors between).
 # rules: for a type, its children (count: n, or min-max for a random number; default 1). A real type's rule is applied
 #   as soon as one is made, and its children are made under it. A virtual type's rule replaces it: its children take
 #   its place in its parent, and may include the virtual type again so growth can go on.

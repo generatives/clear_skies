@@ -6,7 +6,7 @@ namespace ClearSkies.Game.Ruins.Layout;
 /// Winding main roads (avenues) out from its ports on every layer, each layer its own, with messy side lanes off
 /// them that turn, fork and run into each other; its fixed-size children are rooms along them, each with a door onto
 /// its road. A layer with no port of its own starts from a shaft down from the roads above. (Flexible children, if it
-/// has any, are grown as blobs first, as <see cref="GrowStyle"/> does.)
+/// has any, are grown as blobs first, as <see cref="StyleParts.GrowBlobs"/> does.)
 /// </summary>
 public sealed class ArterialStyle : ILayoutStyle
 {
@@ -29,9 +29,9 @@ public sealed class ArterialStyle : ILayoutStyle
     public void Place(TreeLayout t, LayoutNode n, Rng rng)
     {
         var sp = t.Space;
-        var kids = n.Node.Children.Where(c => c.Type.Size == null).Select(c => t.AddChild(n, c)).ToList();
-        if (kids.Count > 0) GrowStyle.GrowBlobs(t, n, kids, rng);
-        GrowStyle.HandOnPorts(t, n);
+        var kids = StyleParts.FlexibleKids(t, n);
+        if (kids.Count > 0) StyleParts.GrowBlobs(t, n, kids, rng);
+        StyleParts.HandOnPorts(t, n);
         t.OpenPorts(n, CellUse.Avenue);
 
         var layers = n.Cells.Where(c => t.IsFree(n, c)).GroupBy(sp.LayerOf).OrderBy(g => g.Key).ToList();
@@ -185,7 +185,7 @@ public sealed class ArterialStyle : ILayoutStyle
             for (int d = 0; d < 4; d++)
                 if (t.IsFree(n, sp.Step(c, d))) sides.Add((c, d));
         rng.Shuffle(sides);
-        var todo = n.Node.Children.Where(c => c.Type.Size != null).ToList();
+        var todo = StyleParts.Boxed(n);
         // (then, for any it couldn't fit, again at their least size)
         for (int pass = 0; pass < 2 && todo.Count > 0; pass++)
         {
