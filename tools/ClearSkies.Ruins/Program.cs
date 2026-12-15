@@ -48,7 +48,7 @@ for (int a = 0; a < args.Length; a++)
             float ax = float.Parse(args[++a]), az = float.Parse(args[++a]);
             var lm = HeartGrid.Landmass(seed, ax, az);
             Console.WriteLine($"Seed {seed}: ({ax}, {az}) is on landmass {lm}");
-            var w = new RuinWorld(seed, new RuinWorldSettings { Ruin = settings });
+            var w = new RuinWorld(seed, new RuinWorldSettings { Ruin = settings }, new Landscape(seed, new LandscapeSettings()));
             foreach (var r in w.At(ax, az))
             {
                 var st = r.Plan.Site;
