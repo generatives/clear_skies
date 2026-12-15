@@ -29,9 +29,11 @@ public sealed class Landscape(ulong seed, LandscapeSettings settings)
     public CoarseLandmass? Done(float x, float z) => _done.TryGetValue(HeartGrid.Landmass(seed, x, z), out var coarse) ? coarse : null;
 
     /// <summary>The landmass (x, z) is on, worked out if it hasn't been.</summary>
-    public CoarseLandmass At(float x, float z)
+    public CoarseLandmass At(float x, float z) => Of(HeartGrid.Landmass(seed, x, z));
+
+    /// <summary>Landmass <paramref name="key"/> (see <see cref="HeartGrid.Landmass"/>), worked out if it hasn't been.</summary>
+    public CoarseLandmass Of((int X, int Z) key)
     {
-        var key = HeartGrid.Landmass(seed, x, z);
         var coarse = _landmasses.GetOrAdd(key, k => new Lazy<CoarseLandmass>(() => Shape(k), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
         if (_done.TryAdd(key, coarse)) Interlocked.Increment(ref _finished);
         return coarse;
