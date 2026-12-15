@@ -4,7 +4,7 @@ namespace ClearSkies.Game.Ruins.Grammar;
 
 /// <summary>
 /// One node of a settlement's tree (see <see cref="RuinGrammar.Expand"/>): its type, the rule that expanded it, the
-/// children made so far, and the fixed-size children picked for it that layout places (<see cref="Requests"/>).
+/// children made so far (virtual ones while it grows), and the fixed-size children made for it that layout places (<see cref="Requests"/>).
 /// </summary>
 public sealed class RuinNode
 {
@@ -16,10 +16,10 @@ public sealed class RuinNode
     /// <summary>The people it serves: the settlement's population for the root, the cost of everything picked in it for
     /// a district, its own cost for a fixed-size node.</summary>
     public long Population { get; internal set; }
-    /// <summary>How many fixed-size children were picked in it (and under it), so far.</summary>
+    /// <summary>How many fixed-size children with a cost were made in it (and under it), so far.</summary>
     public int Picks { get; internal set; }
-    /// <summary>Copies made so far of each of its rule's children.</summary>
-    internal int[] Counts = [];
+    /// <summary>Children made under it so far (virtual ones too), for their seeds.</summary>
+    internal int Made;
     /// <summary>Its floor area (blocks²) once layout has given it space: its cells, or its box for a fixed-size type.</summary>
     public long Area { get; internal set; }
     /// <summary>The rule that expanded it; null for a room.</summary>

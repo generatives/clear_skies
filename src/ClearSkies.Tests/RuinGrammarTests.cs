@@ -9,21 +9,27 @@ public class RuinGrammarTests
     private const string Small = """
         root: Town
         types:
-          Town:     { style: grow, budget: { residential: 1 } }
-          Ward:     { style: grow }
-          Garrison: { style: grow }
-          House:    { style: grow, size: { w: [10, 10], d: [10, 10], h: [5, 5] }, cost: { residential: 4 } }
-          Barracks: { size: { w: [20, 20], d: [20, 20], h: [5, 5] }, cost: { residential: 40 } }
-          Room:     { size: { w: [4, 4], d: [4, 4], h: [5, 5] } }
+          Town:       { style: grow, budget: { residential: 1 } }
+          Ward:       { style: grow }
+          Garrison:   { style: grow }
+          House:      { style: grow, size: { w: [10, 10], d: [10, 10], h: [5, 5] }, cost: { residential: 4 } }
+          Barracks:   { size: { w: [20, 20], d: [20, 20], h: [5, 5] }, cost: { residential: 40 } }
+          Room:       { size: { w: [4, 4], d: [4, 4], h: [5, 5] } }
+          MoreWards:  { virtual: yes }
+          MaybeGarrison: { virtual: yes }
+          MoreHouses: { virtual: yes }
+          MoreBarracks: { virtual: yes }
         rules:
           - type: Town
-            children:
-              - { type: Ward, count: 1+, weight: 0.05 }
-              - { type: Garrison, count: 0-1, weight: 0.001 }
+            children: [ { type: Ward }, { type: MoreWards }, { type: MaybeGarrison } ]
+          - { type: MoreWards, weight: 0.05, children: [ { type: Ward }, { type: MoreWards } ] }
+          - { type: MaybeGarrison, weight: 0.001, children: [ { type: Garrison } ] }
           - type: Ward
-            children: [ { type: House, count: "*" } ]
+            children: [ { type: MoreHouses } ]
+          - { type: MoreHouses, children: [ { type: House }, { type: MoreHouses } ] }
           - type: Garrison
-            children: [ { type: Barracks, count: 3+ } ]
+            children: [ { type: Barracks, count: 3 }, { type: MoreBarracks } ]
+          - { type: MoreBarracks, children: [ { type: Barracks }, { type: MoreBarracks } ] }
           - type: House
             children: [ { type: Room, count: 2 } ]
         """;
@@ -76,15 +82,16 @@ public class RuinGrammarTests
     }
 
     [Fact]
-    public void MinimumsAreMadeAtOnceAndChargeTheBudget()
+    public void ARulesChildrenAreMadeAtOnceAndChargeTheBudget()
     {
         var grammar = RuinGrammar.Load(Small);
         for (ulong seed = 0; seed < 40; seed++)
         {
             var town = grammar.Expand(seed, 300);
-            Assert.Contains(town.Children, c => c.Type.Name == "Ward"); // 1+
+            Assert.Contains(town.Children, c => c.Type.Name == "Ward"); // always one
             var garrisons = town.Children.Where(c => c.Type.Name == "Garrison").ToList();
-            Assert.True(garrisons.Count <= 1); // 0-1
+            Assert.True(garrisons.Count <= 1); // at most one
+            Assert.DoesNotContain(town.All(), n => n.Type.Virtual); // none left
             int barracks = Count(town, "Barracks");
             if (garrisons.Count == 1) Assert.True(barracks >= 3);
             // Barracks house 40, houses 4: together all 300 (a garrison is only founded if its 3 barracks fit).
@@ -102,19 +109,23 @@ public class RuinGrammarTests
               Town:  { style: grow, budget: { residential: 1 } }
               Ward:  { style: grow }
               House: { size: { w: [10, 10], d: [10, 10], h: [5, 5] }, cost: { residential: 4 } }
+              More:  { virtual: yes }
+              MoreHouses: { virtual: yes }
             rules:
-              - { type: Town, children: [ { type: Ward, count: 1+ } ] }
-              - { type: Ward, weight: 1000, children: [ { type: House, count: 10+ } ] }
-              - { type: Ward, weight: 1, children: [ { type: House, count: 1+ } ] }
+              - { type: Town, children: [ { type: More } ] }
+              - { type: More, children: [ { type: Ward }, { type: More } ] }
+              - { type: Ward, weight: 1000, children: [ { type: House, count: 10 }, { type: MoreHouses } ] }
+              - { type: Ward, weight: 1, children: [ { type: House }, { type: MoreHouses } ] }
+              - { type: MoreHouses, children: [ { type: House }, { type: MoreHouses } ] }
             """);
         for (ulong seed = 0; seed < 20; seed++)
         {
             var town = grammar.Expand(seed, 20);
-            Assert.All(town.Children, w => Assert.Equal(1, w.Rule!.Children[0].Min));
+            Assert.All(town.Children, w => Assert.Equal(1, w.Rule!.Children[0].Count.Min));
             Assert.Equal(5, Count(town, "House"));
         }
         // With plenty of people the big rule is (nearly) always picked.
-        Assert.Equal(10, grammar.Expand(1, 1_000).Children[0].Rule!.Children[0].Min);
+        Assert.Equal(10, grammar.Expand(1, 1_000).Children[0].Rule!.Children[0].Count.Min);
     }
 
     [Fact]
@@ -145,6 +156,9 @@ public class RuinGrammarTests
     [InlineData("root: S\ntypes: { S: { budget: { a: 1 } }, A: {} }\nrules: [ { type: S, children: [ { type: A, count: 3-1 } ] } ]", "count '3-1'")]
     [InlineData("root: S\ntypes: { S: { budget: { a: 1 } }, A: {} }\nrules: [ { type: S, children: [ { type: A, count: lots } ] } ]", "count 'lots'")]
     [InlineData("root: S\ntypes: { S: { budget: { a: 1 } }, A: { cost: { a: 2 } } }\nrules: []", "only a fixed-size type has a cost")]
+    [InlineData("root: S\ntypes: { S: { budget: { a: 1 } }, V: { virtual: yes, style: grow } }\nrules: []", "only a placeholder")]
+    [InlineData("root: S\ntypes: { S: { budget: { a: 1 } }, V: { virtual: yes } }\nrules: [ { type: S, children: [ { type: V } ] } ]", "virtual V has no rules")]
+    [InlineData("root: S\ntypes: { S: { budget: { a: 1 } } }\nrules: [ { type: S, children: [] } ]", "no children")]
     public void BadRulesSayWhatsWrong(string yaml, string message)
     {
         var e = Assert.Throws<FormatException>(() => RuinGrammar.Load(yaml));
