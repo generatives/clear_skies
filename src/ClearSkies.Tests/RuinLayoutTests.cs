@@ -35,7 +35,7 @@ public class RuinLayoutTests
     {
         var t = Lay(seed);
         var reach = GrammarRuin.Reachable(t);
-        Assert.Equal(t.Nodes.Sum(n => n.Node.Requests.Sum(r => r.Count)), reach.Rooms); // all placed
+        Assert.True(t.Nodes.Sum(n => n.Node.Requests.Sum(r => r.Count)) == reach.Rooms, string.Join("; ", t.Root.Children.Select(d => $"{d.Node.Type.Name} {d.Node.Requests.Sum(r => r.Count)} asked {d.Children.Count(c => c.IsRoom)} placed {d.Cells.Count} cells"))); // all placed
         Assert.Equal(reach.Rooms, reach.RoomsReached);
         Assert.Equal(reach.WayCells, reach.WaysReached);
         Assert.Equal(0, t.FailedJoins);
@@ -52,7 +52,7 @@ public class RuinLayoutTests
         foreach (var r in d.Node.Requests)
             Assert.Equal(r.Count, d.Children.Count(c => c.IsRoom && c.Node.Type == r.Type));
         // The way in is in the first district the rules name.
-        Assert.Equal("Bazaar", t.NodeOf(t.Space.Entrances[0]).Node.Type.Name);
+        Assert.Equal("Residential", t.NodeOf(t.Space.Entrances[0]).Node.Type.Name);
     }
 
     [Fact]

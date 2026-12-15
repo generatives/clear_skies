@@ -4,7 +4,7 @@ namespace ClearSkies.Game.Ruins.Grammar;
 
 /// <summary>
 /// One node of a settlement's tree (see <see cref="RuinGrammar.Expand"/>): its type, the rule that expanded it, the
-/// children made so far, and the fixed-size children it still asks layout to place (<see cref="Requests"/>).
+/// children made so far, and the fixed-size children picked for it that layout places (<see cref="Requests"/>).
 /// </summary>
 public sealed class RuinNode
 {
@@ -13,8 +13,13 @@ public sealed class RuinNode
     /// <summary>Its index among its parent's children.</summary>
     public int Index { get; }
     public ulong Seed { get; }
-    /// <summary>The people it serves: the settlement's for the root, its share for a district, its parent's for a room.</summary>
-    public long Population { get; }
+    /// <summary>The people it serves: the settlement's population for the root, the cost of everything picked in it for
+    /// a district, its own cost for a fixed-size node.</summary>
+    public long Population { get; internal set; }
+    /// <summary>How many fixed-size children were picked in it (and under it), so far.</summary>
+    public int Picks { get; internal set; }
+    /// <summary>Copies made so far of each of its rule's children.</summary>
+    internal int[] Counts = [];
     /// <summary>Its floor area (blocks²) once layout has given it space: its cells, or its box for a fixed-size type.</summary>
     public long Area { get; internal set; }
     /// <summary>The rule that expanded it; null for a room.</summary>
@@ -64,7 +69,7 @@ public sealed class RuinNode
         for (int i = 0; i < Children.Count;)
         {
             int j = i + 1;
-            if (!full) while (j < Children.Count && Children[j].Type == Children[i].Type) j++;
+            if (!full && Children[i].IsRoom) while (j < Children.Count && Children[j].Type == Children[i].Type) j++;
             Children[i].Describe(sb, depth + 1, j - i, full);
             i = j;
         }

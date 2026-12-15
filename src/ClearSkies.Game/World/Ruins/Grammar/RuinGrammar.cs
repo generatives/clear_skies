@@ -19,7 +19,7 @@ public sealed record BoxSize(IntRange W, IntRange D, IntRange H)
     public long MidArea => (long)W.Mid * D.Mid;
 }
 
-/// <summary>A node type (see the rules file): its style, size, who it serves and its rules.</summary>
+/// <summary>A node type (see the rules file): its style, size, what it costs, the budgets it brings and its rules.</summary>
 public sealed class NodeType(string name)
 {
     public string Name { get; } = name;
@@ -27,8 +27,11 @@ public sealed class NodeType(string name)
     public string? Style { get; internal set; }
     /// <summary>Its box size ranges, for a fixed-size type; null for a flexible one (sized by what it holds).</summary>
     public BoxSize? Size { get; internal set; }
-    /// <summary>How many people one of it serves, for a flexible type its parent makes as many of as its people need.</summary>
-    public IntRange? Serves { get; internal set; }
+    /// <summary>People of each resource (by <see cref="RuinGrammar.Resources"/> index) one of it serves, taken from the
+    /// settlement's budgets when it's picked; null if it costs nothing.</summary>
+    public int[]? Cost { get; internal set; }
+    /// <summary>For a settlement type: its budget of each resource, per person of the population.</summary>
+    public float[]? Budget { get; internal set; }
     public EntranceRule Entrance { get; internal set; }
     public List<Rule> Rules { get; } = new();
     /// <summary>No rules: a room, carved empty.</summary>
@@ -38,19 +41,20 @@ public sealed class NodeType(string name)
 }
 
 /// <summary>
-/// One child entry of a rule. A flexible type serves some of the parent's people: copies with sizes drawn from
-/// <see cref="Serves"/> until all are served (or <see cref="Count"/> copies sharing them evenly). A fixed-size type is
-/// placed by the parent's style: one per <see cref="Per"/> people the parent serves, or <see cref="Count"/> copies.
+/// One child entry of a rule: a slot for between <see cref="Min"/> and <see cref="Max"/> (null: no limit) copies of a
+/// type. The minimum is made with the parent; the picker fills the rest, choosing slots by <see cref="Weight"/>.
 /// </summary>
-public sealed record RuleChild(NodeType Type, IntRange? Serves, float Per, IntRange? Count)
+public sealed record RuleChild(NodeType Type, int Min, int? Max, float Weight)
 {
     public bool IsFixedSize => Type.Size != null;
 }
 
 /// <summary>A fixed-size child the node asks its style to place, and exactly how many.</summary>
-public sealed record Request(RuleChild Child, int Count)
+public sealed class Request(RuleChild child)
 {
+    public RuleChild Child { get; } = child;
     public NodeType Type => Child.Type;
+    public int Count { get; internal set; }
 }
 
 /// <summary>A way to expand a type: its children.</summary>
@@ -68,20 +72,31 @@ public sealed class Rule(NodeType type)
 
 /// <summary>
 /// The ruin grammar: node types and the rules that expand them, read from a YAML rules file (Resources/Ruins/rules.yaml;
-/// its header describes the format). Everything follows from the population: <see cref="Expand"/> splits a
-/// settlement's people among districts that serve them, and each district asks for a fixed number of rooms per person
-/// it serves (its <see cref="RuinNode.Requests"/>); layout places those and grows them with <see cref="Place"/>.
+/// its header describes the format). <see cref="Expand"/> grows a settlement from demand: the settlement type's budgets
+/// (per person) are spent by a picker that fills the open slots of the tree one pick at a time, until nothing more fits.
+/// Fixed-size picks become <see cref="RuinNode.Requests"/> that layout places and grows with <see cref="Place"/>.
 /// </summary>
 public sealed class RuinGrammar
 {
+    /// <summary>A new slot's pull, in picks: a slot in a district with p picks is chosen in proportion to
+    /// JoinBase + p among the slots of its type, so big districts grow faster but a new one still fills.</summary>
+    public const float JoinBase = 40;
+
     public IReadOnlyDictionary<string, NodeType> Types => _types;
     public NodeType Root { get; }
+    /// <summary>The resource names budgets and costs are given in, in index order.</summary>
+    public IReadOnlyList<string> Resources { get; }
     private readonly Dictionary<string, NodeType> _types;
+    /// <summary>Per type: the least cost, per resource, of anything that can be picked in it (int.MaxValue for none).</summary>
+    private readonly Dictionary<NodeType, int[]> _leastUnder = new();
+    private readonly Dictionary<NodeType, int[]> _minCost = new();
 
-    private RuinGrammar(Dictionary<string, NodeType> types, NodeType root)
+    private RuinGrammar(Dictionary<string, NodeType> types, NodeType root, List<string> resources)
     {
         _types = types;
         Root = root;
+        Resources = resources;
+        foreach (var t in types.Values) LeastUnder(t);
     }
 
     /// <summary>The game's rules (Resources/Ruins/rules.yaml beside the program).</summary>
@@ -94,6 +109,19 @@ public sealed class RuinGrammar
     {
         var file = new DeserializerBuilder().WithNamingConvention(CamelCaseNamingConvention.Instance).Build()
             .Deserialize<FileDto>(yaml) ?? throw new FormatException("Ruin rules: empty file");
+        var resources = new List<string>();
+        int ResourceIndex(string r)
+        {
+            int k = resources.IndexOf(r);
+            if (k < 0) { k = resources.Count; resources.Add(r); }
+            return k;
+        }
+        foreach (var dto in file.Types.Values)
+        {
+            foreach (var r in dto?.Budget?.Keys ?? Enumerable.Empty<string>()) ResourceIndex(r);
+            foreach (var r in dto?.Cost?.Keys ?? Enumerable.Empty<string>()) ResourceIndex(r);
+        }
+
         var types = new Dictionary<string, NodeType>();
         foreach (var (name, dto) in file.Types)
         {
@@ -107,8 +135,19 @@ public sealed class RuinGrammar
             };
             if (dto?.Size is { } s)
                 t.Size = new BoxSize(Range(s.W, $"{name}.size.w"), Range(s.D, $"{name}.size.d"), Range(s.H, $"{name}.size.h"));
-            if (dto?.Serves is { } sv) t.Serves = People(Range(sv, $"{name}.serves"), name);
-            if (t.Size != null && t.Serves != null) throw new FormatException($"Ruin rules: {name}: a fixed-size type can't serve people; give its parent a per");
+            if (dto?.Cost is { Count: > 0 } cost)
+            {
+                if (t.Size == null) throw new FormatException($"Ruin rules: {name}: only a fixed-size type has a cost; a district holds what's picked in it");
+                t.Cost = new int[resources.Count];
+                foreach (var (r, v) in cost)
+                    t.Cost[ResourceIndex(r)] = v >= 1 ? v : throw new FormatException($"Ruin rules: {name}: cost {r} {v} must be at least 1");
+            }
+            if (dto?.Budget is { Count: > 0 } budget)
+            {
+                t.Budget = new float[resources.Count];
+                foreach (var (r, v) in budget)
+                    t.Budget[ResourceIndex(r)] = v >= 0 ? v : throw new FormatException($"Ruin rules: {name}: budget {r} {v} is below 0");
+            }
             types.Add(name, t);
         }
 
@@ -129,22 +168,10 @@ public sealed class RuinGrammar
             {
                 var child = TypeNamed(c.Type, where);
                 string what = $"{where}: {child.Name}";
-                IntRange? count = c.Count != null ? Range(c.Count, $"{what}: count") : null;
-                if (count is { } n && (n.Min < 0 || n.Max < 1)) throw new FormatException($"Ruin rules: {what}: count {n}");
-                IntRange? serves = null;
-                if (child.Size == null)
-                {
-                    if (c.Per != null) throw new FormatException($"Ruin rules: {what}: per is for fixed-size types; a flexible type serves people");
-                    serves = c.Serves != null ? People(Range(c.Serves, $"{what}: serves"), what) : child.Serves;
-                    if (serves != null && count != null) throw new FormatException($"Ruin rules: {what}: give serves or count, not both");
-                }
-                else
-                {
-                    if (c.Serves != null) throw new FormatException($"Ruin rules: {what}: serves is for flexible types; use per or count");
-                    if (c.Per is { } p && p <= 0) throw new FormatException($"Ruin rules: {what}: per {p} isn't more than 0");
-                    if ((c.Per == null) == (count == null)) throw new FormatException($"Ruin rules: {what}: a fixed-size type needs per or count (one of them)");
-                }
-                rule.Children.Add(new RuleChild(child, serves, c.Per ?? 0, count));
+                var (min, max) = Cardinality(c.Count, what);
+                float weight = c.Weight ?? 1;
+                if (weight < 0) throw new FormatException($"Ruin rules: {what}: weight {weight} is below 0");
+                rule.Children.Add(new RuleChild(child, min, max, weight));
             }
             type.Rules.Add(rule);
         }
@@ -165,93 +192,269 @@ public sealed class RuinGrammar
         foreach (var t in types.Values) Check(t);
         var root = file.Root != null && types.TryGetValue(file.Root, out var rt) ? rt
             : throw new FormatException($"Ruin rules: root '{file.Root}' isn't a type");
-        return new RuinGrammar(types, root);
+        if (root.Budget == null) throw new FormatException($"Ruin rules: root {root.Name} has no budget");
+        // Pad arrays made before every resource was known.
+        foreach (var t in types.Values)
+        {
+            if (t.Cost != null && t.Cost.Length < resources.Count) t.Cost = [.. t.Cost, .. new int[resources.Count - t.Cost.Length]];
+            if (t.Budget != null && t.Budget.Length < resources.Count) t.Budget = [.. t.Budget, .. new float[resources.Count - t.Budget.Length]];
+        }
+        return new RuinGrammar(types, root, resources);
+    }
+
+    /// <summary>A child's count: <c>n</c>, <c>min-max</c>, <c>min+</c> or <c>*</c> (any number); default exactly 1.</summary>
+    private static (int Min, int? Max) Cardinality(string? text, string where)
+    {
+        string s = (text ?? "1").Trim();
+        try
+        {
+            if (s == "*") return (0, null);
+            if (s.EndsWith('+')) return (Count(s[..^1]), null);
+            int dash = s.IndexOf('-');
+            if (dash > 0)
+            {
+                int lo = Count(s[..dash]), hi = Count(s[(dash + 1)..]);
+                if (hi < lo || hi < 1) throw new FormatException();
+                return (lo, hi);
+            }
+            int n = Count(s);
+            return n >= 1 ? (n, n) : throw new FormatException();
+        }
+        catch (FormatException)
+        {
+            throw new FormatException($"Ruin rules: {where}: count '{s}' isn't n, min-max, min+ or *");
+        }
+        static int Count(string v) => int.TryParse(v.Trim(), out int n) && n >= 0 ? n : throw new FormatException();
     }
 
     private static IntRange Range(List<int>? v, string where) =>
         v is { Count: 2 } && v[0] <= v[1] ? new IntRange(v[0], v[1]) : throw new FormatException($"Ruin rules: {where} needs [min, max]");
 
-    private static IntRange People(IntRange r, string where) =>
-        r.Min >= 1 ? r : throw new FormatException($"Ruin rules: {where}: serves {r} must be at least 1 person");
+    /// <summary>What a new node of type t costs at once, for the minimums of its first rule (rules can differ; the first
+    /// stands for all).</summary>
+    private int[] MinCost(NodeType t)
+    {
+        if (_minCost.TryGetValue(t, out var cost)) return cost;
+        cost = new int[Resources.Count];
+        if (t.Rules.Count > 0)
+            foreach (var c in t.Rules[0].Children)
+            {
+                var each = c.Type.Cost ?? (c.Type.Size == null ? MinCost(c.Type) : null);
+                if (each != null) for (int k = 0; k < cost.Length; k++) cost[k] += each[k] * c.Min;
+            }
+        return _minCost[t] = cost;
+    }
 
-    /// <summary>A settlement's tree for <paramref name="population"/> people: each node picks a rule (by weight among those
-    /// that apply), makes its flexible children to serve its people, and works out how many of each fixed-size child
-    /// it asks layout for. The same seed gives the same tree.</summary>
-    public RuinNode Expand(ulong seed, long population)
+    private int[] LeastUnder(NodeType t)
+    {
+        if (_leastUnder.TryGetValue(t, out var least)) return least;
+        least = Enumerable.Repeat(int.MaxValue, Resources.Count).ToArray();
+        _leastUnder[t] = least;
+        foreach (var r in t.Rules)
+        foreach (var c in r.Children)
+        {
+            var under = c.Type.Cost ?? LeastUnder(c.Type);
+            for (int k = 0; k < least.Length; k++)
+                if (under[k] > 0) least[k] = Math.Min(least[k], under[k]);
+        }
+        return least;
+    }
+
+    /// <summary>
+    /// A settlement for <paramref name="population"/> people. The root's budgets (per person) are spent by picks: each
+    /// pick chooses an open slot (a rule child below its maximum) and adds one copy, a request for layout if it's
+    /// fixed-size or a new district if it's flexible. Slot types are chosen by weight; among the slots of one type, by
+    /// how much their node already holds (see <see cref="JoinBase"/>). A fixed-size pick must fit the budgets it costs
+    /// and, if <paramref name="spaceCost"/> is given, the <paramref name="space"/> left; a district only while something
+    /// under it still fits. Districts left empty are removed. The same seed gives the same tree.
+    /// </summary>
+    /// <param name="spaceCost">Space one more of a fixed-size type takes in a node (layout's estimate), or null for no
+    /// limit on space.</param>
+    public RuinNode Expand(ulong seed, long population, Func<RuinNode, NodeType, double>? spaceCost = null, double space = double.PositiveInfinity)
     {
         var root = new RuinNode(Root, null, 0, seed, population);
-        Grow(root);
+        var left = Root.Budget!.Select(b => (int)(b * population)).ToArray();
+        var slots = new List<(RuinNode Node, int Child)>();
+        double used = 0;
+        // Minimums are spent first: the founding's own, then each district's as it's founded (and may overrun).
+        void Charge(RuinNode at, NodeType type, int count)
+        {
+            if (type.Cost is not { } cost || count == 0) return;
+            for (int k = 0; k < left.Length; k++) left[k] -= cost[k] * count;
+            if (spaceCost != null) used += spaceCost(at, type) * count;
+            for (var n = at; n != null; n = n.Parent)
+            {
+                n.Picks += count;
+                if (n.Parent != null) n.Population += cost.Sum() * count;
+            }
+        }
+        Grow(root, population, slots, Charge);
+        var rng = new SplitMix64Rng(seed ^ 0x9_1C4E5UL);
+        bool founded = false;
+        var weights = new List<double>();
+        var byType = new Dictionary<NodeType, (double Weight, List<int> Slots)>();
+
+        while (true)
+        {
+            // The slots that can take one more, grouped by type.
+            byType.Clear();
+            bool anyFixed = false;
+            for (int s = 0; s < slots.Count; s++)
+            {
+                var (node, k) = slots[s];
+                var c = node.Rule!.Children[k];
+                if (c.Weight <= 0 || !Fits(c.Type, node)) continue;
+                anyFixed |= c.IsFixedSize;
+                if (!byType.TryGetValue(c.Type, out var g)) byType[c.Type] = g = (0, new List<int>());
+                byType[c.Type] = (Math.Max(g.Weight, c.Weight), g.Slots);
+                g.Slots.Add(s);
+            }
+            // Only districts left to found, straight after founding one: nothing fits in them either (out of space).
+            if (byType.Count == 0 || (!anyFixed && founded)) break;
+
+            var (type, group) = PickType();
+            weights.Clear();
+            foreach (int s in group.Slots) weights.Add(JoinBase + slots[s].Node.Picks);
+            int slot = group.Slots[PickIndex(weights)];
+            var (at, child) = slots[slot];
+            var entry = at.Rule!.Children[child];
+
+            founded = !entry.IsFixedSize;
+            if (entry.IsFixedSize)
+            {
+                at.Requests.First(r => ReferenceEquals(r.Child, entry)).Count++;
+                Charge(at, type, 1);
+            }
+            else
+            {
+                var d = new RuinNode(type, at, at.Children.Count, Mix(at.Seed, (ulong)at.Children.Count), 0);
+                at.Children.Add(d);
+                Grow(d, population, slots, Charge);
+            }
+            if (++at.Counts[child] >= entry.Max) slots.RemoveAt(slot);
+        }
+
+        // Districts nothing was picked in hold no one; ones with only a few picks join the biggest of their kind.
+        Merge(root);
+        Prune(root);
         return root;
+
+        bool Fits(NodeType t, RuinNode at)
+        {
+            if (t.Cost is { } cost)
+            {
+                for (int k = 0; k < left.Length; k++) if (cost[k] > left[k]) return false;
+                return spaceCost == null || used + spaceCost(at, t) <= space;
+            }
+            if (t.Size != null) return false; // fixed-size and free: only its minimum
+            // A district: its minimum must fit, and then something more under it.
+            var min = MinCost(t);
+            for (int k = 0; k < left.Length; k++) if (min[k] > left[k]) return false;
+            var least = _leastUnder[t];
+            for (int k = 0; k < left.Length; k++) if (least[k] <= left[k]) return true;
+            return false;
+        }
+
+        (NodeType, (double Weight, List<int> Slots)) PickType()
+        {
+            double total = byType.Values.Sum(g => g.Weight);
+            double pick = rng.NextFloat01() * total;
+            foreach (var (t, g) in byType)
+                if ((pick -= g.Weight) < 0) return (t, g);
+            var last = byType.Last();
+            return (last.Key, last.Value);
+        }
+
+        int PickIndex(List<double> w)
+        {
+            double pick = rng.NextFloat01() * w.Sum();
+            for (int i = 0; i < w.Count; i++)
+                if ((pick -= w[i]) < 0) return i;
+            return w.Count - 1;
+        }
     }
 
     /// <summary>A fixed-size child that layout placed for <paramref name="request"/> (one of the parent's), in a box
-    /// <paramref name="w"/> by <paramref name="d"/> blocks: added to the parent and grown in turn.</summary>
+    /// <paramref name="w"/> by <paramref name="d"/> blocks: added to the parent with the minimum of what it holds.</summary>
     public RuinNode Place(RuinNode parent, Request request, int w, int d)
     {
         int index = parent.Children.Count;
-        var child = new RuinNode(request.Type, parent, index, Mix(parent.Seed, (ulong)index), parent.Population) { Area = (long)w * d };
+        var child = new RuinNode(request.Type, parent, index, Mix(parent.Seed, (ulong)index), request.Type.Cost?.Sum() ?? 0) { Area = (long)w * d };
         parent.Children.Add(child);
-        Grow(child);
+        Grow(child, parent.Population, null, null);
         return child;
     }
 
-    private void Grow(RuinNode node)
+    /// <summary>Picks node's rule (by weight among those that apply to the settlement's population), makes the minimum of
+    /// each child, and adds the entries that can take more to <paramref name="slots"/>.</summary>
+    private void Grow(RuinNode node, long population, List<(RuinNode, int)>? slots, Action<RuinNode, NodeType, int>? charge)
     {
         var type = node.Type;
         if (type.IsRoom) return;
         var rng = new SplitMix64Rng(node.Seed ^ 0x5EED_0F_7A1E5UL);
-        var fits = type.Rules.Where(r => r.Applies(node.Population)).ToList();
+        var fits = type.Rules.Where(r => r.Applies(population)).ToList();
         if (fits.Count == 0) return; // (no rule for this many people: left as one room)
         float pick = rng.NextFloat01() * fits.Sum(r => r.Weight);
         var rule = fits[^1];
         foreach (var r in fits)
             if ((pick -= r.Weight) < 0) { rule = r; break; }
         node.Rule = rule;
+        node.Counts = new int[rule.Children.Count];
 
-        foreach (var c in rule.Children)
+        for (int k = 0; k < rule.Children.Count; k++)
         {
+            var c = rule.Children[k];
             if (c.IsFixedSize)
             {
-                int n = c.Per > 0 ? (int)Math.Ceiling(node.Population / (double)c.Per) : Draw(ref rng, c.Count!.Value);
-                if (n > 0) node.Requests.Add(new Request(c, n));
-                continue;
+                node.Requests.Add(new Request(c) { Count = c.Min });
+                charge?.Invoke(node, c.Type, c.Min);
             }
-            foreach (long people in Split(node.Population, c, ref rng))
-            {
-                int index = node.Children.Count;
-                node.Children.Add(new RuinNode(c.Type, node, index, Mix(node.Seed, (ulong)index), people));
-            }
+            else
+                for (int i = 0; i < c.Min; i++)
+                {
+                    var d = new RuinNode(c.Type, node, node.Children.Count, Mix(node.Seed, (ulong)node.Children.Count), 0);
+                    node.Children.Add(d);
+                    Grow(d, population, slots, charge);
+                }
+            node.Counts[k] = c.Min;
+            if (slots != null && (c.Max == null || c.Min < c.Max)) slots.Add((node, k));
         }
-        foreach (var child in node.Children) Grow(child);
     }
 
-    /// <summary>How a flexible child entry splits <paramref name="population"/> people: copies of a size drawn from its
-    /// serves range until everyone is served (a last copy too small for the range joins the one before it), or count
-    /// copies sharing them evenly, or one copy serving them all.</summary>
-    private static List<long> Split(long population, RuleChild c, ref SplitMix64Rng rng)
+    /// <summary>Districts with fewer picks than this (beyond the first of a kind) hand them to the biggest one of their
+    /// type under the same parent: too small to lay out sensibly, or to read as a place.</summary>
+    public const int MergeBelow = 10;
+
+    private static void Merge(RuinNode n)
     {
-        var parts = new List<long>();
-        if (c.Serves is { } s)
+        foreach (var group in n.Children.Where(c => c.Type.Size == null && c.Rule != null).GroupBy(c => c.Type).ToList())
         {
-            long left = population;
-            while (left > 0)
+            var biggest = group.MaxBy(c => c.Picks)!;
+            foreach (var small in group)
             {
-                long size = left <= s.Max ? left : Draw(ref rng, s);
-                if (size < s.Min && parts.Count > 0) { parts[^1] += left; break; }
-                parts.Add(size);
-                left -= size;
+                if (small == biggest || small.Picks >= MergeBelow || small.Children.Count > 0) continue;
+                foreach (var r in small.Requests)
+                {
+                    var into = biggest.Requests.FirstOrDefault(b => b.Type == r.Type);
+                    if (into == null) continue;
+                    into.Count += r.Count;
+                    biggest.Picks += r.Count;
+                    biggest.Population += (long)r.Count * (r.Type.Cost?.Sum() ?? 0);
+                    r.Count = 0;
+                }
+                small.Picks = 0;
+                small.Population = 0;
             }
         }
-        else
-        {
-            int n = c.Count is { } k ? Math.Max(1, Draw(ref rng, k)) : 1;
-            for (int i = 0; i < n; i++) parts.Add(population / n + (i < population % n ? 1 : 0));
-        }
-        return parts;
+        foreach (var c in n.Children) if (c.Type.Size == null) Merge(c);
     }
 
-    private static int Draw(ref SplitMix64Rng rng, IntRange r) =>
-        r.Max <= r.Min ? r.Min : r.Min + (int)(rng.NextUInt64() % (ulong)(r.Max - r.Min + 1));
+    private static bool Prune(RuinNode n)
+    {
+        n.Children.RemoveAll(c => c.Type.Size == null && !Prune(c));
+        n.Requests.RemoveAll(r => r.Count == 0);
+        return n.Parent == null || n.Children.Count > 0 || n.Requests.Count > 0;
+    }
 
     private static ulong Mix(ulong seed, ulong k)
     {
@@ -272,7 +475,8 @@ public sealed class RuinGrammar
     {
         public string? Style { get; set; }
         public SizeDto? Size { get; set; }
-        public List<int>? Serves { get; set; }
+        public Dictionary<string, int>? Cost { get; set; }
+        public Dictionary<string, float>? Budget { get; set; }
         public string? Entrance { get; set; }
     }
     private sealed class SizeDto
@@ -295,8 +499,7 @@ public sealed class RuinGrammar
     private sealed class ChildDto
     {
         public string? Type { get; set; }
-        public List<int>? Serves { get; set; }
-        public float? Per { get; set; }
-        public List<int>? Count { get; set; }
+        public string? Count { get; set; }
+        public float? Weight { get; set; }
     }
 }

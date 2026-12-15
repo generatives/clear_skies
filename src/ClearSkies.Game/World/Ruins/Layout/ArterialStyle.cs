@@ -22,6 +22,7 @@ public sealed class ArterialStyle : ILayoutStyle
     public const int Gap = 4;
 
     public float Spread => 2.3f;
+    public int BaseCells => 300;
 
     public void Place(TreeLayout t, LayoutNode n, Rng rng)
     {

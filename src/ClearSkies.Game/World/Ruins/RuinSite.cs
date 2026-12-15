@@ -90,6 +90,8 @@ public sealed class RuinSite
     public readonly int IslandLandCells;
     public readonly int RegionCells, RegionLandCells;
     public readonly long TargetArea;
+    /// <summary>The floor area it grew to: TargetArea, or less if it ran out of rock.</summary>
+    public readonly double Area;
     public readonly TimeSpan RegionTime;
     /// <summary>What the site was picked from: the landmass, which island of it, and (over the whole landmass, for
     /// maps) which cells are in the region.</summary>
@@ -265,6 +267,7 @@ public sealed class RuinSite
                 Offer(f, e, d + step, r);
             }
         }
+        Area = area;
         Floors = deepest + 1;
         // (Gap cells it reached without getting across stay in: halls clip them away.)
         var regions = new bool[Floors][];

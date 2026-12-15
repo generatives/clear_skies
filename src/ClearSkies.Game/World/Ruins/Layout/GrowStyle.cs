@@ -18,6 +18,7 @@ public sealed class GrowStyle : ILayoutStyle
     public const float ExtraLinks = 0.35f;
 
     public float Spread => 2f;
+    public int BaseCells => 0;
 
     public void Place(TreeLayout t, LayoutNode n, Rng rng)
     {

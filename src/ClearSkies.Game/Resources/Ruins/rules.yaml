@@ -1,39 +1,41 @@
 # Ruin grammar: what a settlement holds (see RuinGrammar). Starter rules from the design doc
 # "Ruins grammar and 3D districts design"; numbers are first guesses to tune with tools/ClearSkies.Ruins --grammar.
 #
-# Everything follows from the population (--ruins population=N).
-# root: the type every settlement starts from.
+# A settlement grows from demand (--ruins population=N).
+# root: the settlement type every ruin starts from. Its budget gives, per person, how many people of each resource
+#   (residential, commerce, ...) the settlement has to serve.
 # types: every node type. style: the layout style that places its children (inherited when not set); size: box size
-#   ranges in blocks ([min, max] for w, d, h) for a fixed-size type (its parent's style picks the box); serves:
-#   [min, max] people one of a flexible type (a district) serves; entrance: yes / maybe / no (default).
-# rules: for a type, its children.
-#   A flexible child (no size) serves some of the parent's people: the parent makes copies of sizes drawn from its
-#   serves range (the type's, or one given here) until everyone is served; or count: [min, max] copies share them.
-#   A fixed-size child is placed by the parent's style: per: n makes one for every n people the parent serves; or
-#   count: [min, max] copies.
-#   Of a type's rules, one whose when holds is picked by weight.
+#   ranges in blocks ([min, max] for w, d, h) for a fixed-size type (its parent's style picks the box); cost: how many
+#   people of each resource one of it serves; entrance: yes / maybe / no (default).
+# rules: for a type, its children, each a slot with a count: n, min-max, min+ or * (any number); default 1.
+#   The minimum is made with the parent. Then a picker spends the budgets one pick at a time: it chooses a type among
+#   the slots that can take one more (by weight, default 1), then one of that type's slots, leaning to nodes that
+#   already hold more. A fixed-size pick takes its cost from the budgets (and must fit them); a pick of a flexible
+#   type (a district) founds a new one, which costs nothing. It stops when nothing fits. Empty districts are dropped.
+#   Of a type's rules, one whose when holds (on the population) is picked by weight.
 # A type with no rule is a room, carved empty. Styles connect the children they place, and the rock the ruin takes is
 # what its rooms need, plus room for each style's ways.
 
 root: Town
 
 types:
-  Town:        { style: grow, entrance: yes }
-  Residential: { style: arterial, entrance: maybe, serves: [200, 1500] }
-  Bazaar:      { style: grow, entrance: maybe, serves: [300, 1000] }
-  Room:        { size: { w: [12, 24], d: [12, 28], h: [6, 10] } }
-  MarketHall:  { size: { w: [24, 48], d: [24, 48], h: [10, 16] } }
+  Town:        { style: grow, entrance: yes, budget: { residential: 1, commerce: 1 } }
+  Residential: { style: arterial, entrance: maybe }
+  Bazaar:      { style: grow, entrance: maybe }
+  Room:        { size: { w: [12, 24], d: [12, 28], h: [6, 10] }, cost: { residential: 6 } }
+  MarketHall:  { size: { w: [24, 48], d: [24, 48], h: [10, 16] }, cost: { commerce: 100 } }
 
 rules:
+  # A town has at least one of each district. Picking these slots founds another, so most picks are rooms and halls.
   - type: Town
     children:
-      - { type: Bazaar }
-      - { type: Residential }
+      - { type: Residential, count: 1+, weight: 0.01 }
+      - { type: Bazaar,      count: 1+, weight: 0.03 }
 
   - type: Residential
     children:
-      - { type: Room, per: 6 }
+      - { type: Room, count: "*" }
 
   - type: Bazaar
     children:
-      - { type: MarketHall, per: 100 }
+      - { type: MarketHall, count: "*" }

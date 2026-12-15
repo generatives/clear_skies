@@ -13,6 +13,9 @@ public interface ILayoutStyle
 
     /// <summary>Cells it takes per cell of the boxes it places: room for its ways and the gaps between boxes.</summary>
     float Spread { get; }
+
+    /// <summary>Cells it takes on top of that, however few boxes it places: its ways' least extent.</summary>
+    int BaseCells { get; }
 }
 
 /// <summary>
@@ -93,14 +96,22 @@ public sealed class TreeLayout
     public static long CellsFor(RuinNode n)
     {
         if (n.Type.IsRoom || n.Rule == null) return 0;
-        double boxes = 0;
-        foreach (var r in n.Requests)
-        {
-            var s = r.Type.Size!;
-            boxes += r.Count * (double)Math.Max(1, s.W.Mid / Cell) * Math.Max(1, s.D.Mid / Cell) * Math.Max(1, (s.H.Mid + Pitch - 1) / Pitch);
-        }
+        double boxes = n.Requests.Sum(r => r.Count * BoxCells(r.Type.Size!));
         double kids = n.Children.Where(c => c.Type.Size == null).Sum(c => (double)CellsFor(c));
-        return (long)Math.Ceiling(boxes * (boxes > 0 ? StyleOf(n).Spread : 1) + kids * Between);
+        return (long)Math.Ceiling(boxes > 0 ? boxes * StyleOf(n).Spread + StyleOf(n).BaseCells : 0) + (long)Math.Ceiling(kids * Between);
+    }
+
+    /// <summary>Cells a box of middle size takes.</summary>
+    public static double BoxCells(BoxSize s) =>
+        (double)Math.Max(1, s.W.Mid / Cell) * Math.Max(1, s.D.Mid / Cell) * Math.Max(1, (s.H.Mid + Pitch - 1) / Pitch);
+
+    /// <summary>What one more <paramref name="type"/> picked in node n adds to <see cref="CellsFor"/> of the root: its box,
+    /// spread by n's style, with room between for every flexible node above it.</summary>
+    public static double PickCells(RuinNode n, NodeType type)
+    {
+        int depth = 0;
+        for (var p = n.Parent; p != null; p = p.Parent) depth++;
+        return BoxCells(type.Size!) * StyleOf(n).Spread * Math.Pow(Between, depth);
     }
 
     // ---- Cells

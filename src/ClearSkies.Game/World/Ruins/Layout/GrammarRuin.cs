@@ -37,7 +37,7 @@ public sealed class GrammarRuin
     {
         var sw = Stopwatch.StartNew();
         var times = new TimeSpan[4];
-        // The tree first: what the people need sets how much rock to take.
+        // The tree first: what the people need sets how much rock to take (with no limit on space yet).
         ulong seed = Mix(Mix(sample.Seed, (ulong)(uint)sample.Landmass.X << 32 | (uint)sample.Landmass.Z), (ulong)island);
         var root = grammar.Expand(seed, settings.Population);
         long need = TreeLayout.CellsFor(root);
@@ -50,6 +50,11 @@ public sealed class GrammarRuin
             PieceEntranceArea = settings.PieceEntranceArea, Roughness = settings.Roughness, FloorShare = FloorShare,
         };
         var site = RuinSite.Build(sample, island, siteSettings);
+        // Not enough rock for all of it: spend the budgets again with the space the site found as one more limit.
+        if (site.Area < site.TargetArea)
+        {
+            root = grammar.Expand(seed, settings.Population, TreeLayout.PickCells, site.Area / (RuinSpace.Cell * RuinSpace.Cell));
+        }
         var space = RuinSpace.Of(site);
         times[0] = sw.Elapsed; sw.Restart();
 
