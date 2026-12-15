@@ -21,7 +21,7 @@ static class GrammarReport
         Console.Write(root.Describe(full));
         Console.WriteLine();
         var nodes = root.All().ToList();
-        Console.WriteLine($"{nodes.Count:N0} nodes, {nodes.Sum(n => n.Requests.Count):N0} requests for layout, expanded in {expanded.TotalMilliseconds:0.0} ms");
+        Console.WriteLine($"{nodes.Count:N0} nodes ({nodes.Count(n => n.Type.Size != null):N0} boxes for layout to place), expanded in {expanded.TotalMilliseconds:0.0} ms");
         foreach (var g in nodes.GroupBy(n => n.Type.Name).OrderByDescending(g => g.Count()))
             Console.WriteLine($"  {g.Key,-14} {g.Count(),8:N0}");
         return 0;

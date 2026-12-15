@@ -1,3 +1,5 @@
+using ClearSkies.Game.Ruins.Grammar;
+
 namespace ClearSkies.Game.Ruins.Layout;
 
 /// <summary>
@@ -27,7 +29,7 @@ public sealed class ArterialStyle : ILayoutStyle
     public void Place(TreeLayout t, LayoutNode n, Rng rng)
     {
         var sp = t.Space;
-        var kids = n.Node.Children.Select(c => t.AddChild(n, c)).ToList();
+        var kids = n.Node.Children.Where(c => c.Type.Size == null).Select(c => t.AddChild(n, c)).ToList();
         if (kids.Count > 0) GrowStyle.GrowBlobs(t, n, kids, rng);
         GrowStyle.HandOnPorts(t, n);
         t.OpenPorts(n, CellUse.Avenue);
@@ -174,7 +176,7 @@ public sealed class ArterialStyle : ILayoutStyle
     private static bool Open(TreeLayout t, LayoutNode n, int c) => c >= 0 && t.IsFree(n, c) && t.IsInner(n, c);
 
     /// <summary>n's fixed-size children as rooms beside its roads (in a random order of road sides, so they spread over
-    /// every layer), each with a door onto the road, until each request has its share.</summary>
+    /// every layer), each with a door onto the road, in order, until all are placed or no side is left.</summary>
     private static void RoomsAlongRoads(TreeLayout t, LayoutNode n, List<int> roads, Rng rng)
     {
         var sp = t.Space;
@@ -183,17 +185,17 @@ public sealed class ArterialStyle : ILayoutStyle
             for (int d = 0; d < 4; d++)
                 if (t.IsFree(n, sp.Step(c, d))) sides.Add((c, d));
         rng.Shuffle(sides);
-        foreach (var r in n.Node.Requests)
+        var todo = n.Node.Children.Where(c => c.Type.Size != null).ToList();
+        // (then, for any it couldn't fit, again at their least size)
+        for (int pass = 0; pass < 2 && todo.Count > 0; pass++)
         {
-            int got = 0;
-            // (then, for any it couldn't fit, again at their least size)
-            for (int pass = 0; pass < 2; pass++)
+            int next = 0;
             foreach (var (road, dir) in sides)
             {
-                if (got >= r.Count) break;
+                if (next >= todo.Count) break;
                 int door = sp.Step(road, dir);
                 if (!t.IsFree(n, door)) continue;
-                var (w, d, layers, h) = TreeLayout.PickSize(r, rng, least: pass == 1);
+                var (w, d, layers, h) = TreeLayout.PickSize(todo[next].Type, rng, least: pass == 1);
                 CellBox? fit = null;
                 for (int attempt = 0; attempt < 3 && fit == null; attempt++)
                 {
@@ -201,10 +203,10 @@ public sealed class ArterialStyle : ILayoutStyle
                     if (t.Fits(n, b)) fit = b;
                 }
                 if (fit is not { } box) continue;
-                t.PlaceBox(n, r, box);
+                t.PlaceBox(n, todo[next++], box);
                 t.Join(n, road, door);
-                got++;
             }
+            todo = todo[next..];
         }
     }
 

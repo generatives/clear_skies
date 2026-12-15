@@ -22,7 +22,7 @@ public class RuinLayoutTests
             return i >= 2 && j >= 2 && i < Nx - 2 && j < Nz - 2;
         });
         var root = grammar.Expand(seed, 2_000);
-        return TreeLayout.Run(space, grammar, root, [space.Index(0, Nx / 2, Nz / 2)]);
+        return TreeLayout.Run(space, root, [space.Index(0, Nx / 2, Nz / 2)]);
     }
 
     [Theory]
@@ -35,22 +35,24 @@ public class RuinLayoutTests
     {
         var t = Lay(seed);
         var reach = GrammarRuin.Reachable(t);
-        Assert.True(t.Nodes.Sum(n => n.Node.Requests.Sum(r => r.Count)) == reach.Rooms, string.Join("; ", t.Root.Children.Select(d => $"{d.Node.Type.Name} {d.Node.Requests.Sum(r => r.Count)} asked {d.Children.Count(c => c.IsRoom)} placed {d.Cells.Count} cells"))); // all placed
+        Assert.True(t.Unplaced.Count == 0, string.Join("; ", t.Root.Children.Select(d => $"{d.Node.Type.Name} {d.Children.Count(c => c.IsRoom)} placed {d.Cells.Count} cells")) + $"; {t.Unplaced.Count} unplaced"); // all placed
+        Assert.Equal(t.Root.Node.All().Count(n => n.IsRoom), reach.Rooms);
         Assert.Equal(reach.Rooms, reach.RoomsReached);
         Assert.Equal(reach.WayCells, reach.WaysReached);
         Assert.Equal(0, t.FailedJoins);
     }
 
     [Fact]
-    public void EachDistrictGetsExactlyTheRoomsItsPeopleNeed()
+    public void EachDistrictPlacesTheRoomsItsPeopleNeed()
     {
         var t = Lay(1337);
         var districts = t.Root.Children;
         Assert.Contains(districts, d => d.Node.Type.Name == "Bazaar");
         Assert.Contains(districts, d => d.Node.Type.Name == "Residential");
+        Assert.Empty(t.Unplaced);
         foreach (var d in districts)
-        foreach (var r in d.Node.Requests)
-            Assert.Equal(r.Count, d.Children.Count(c => c.IsRoom && c.Node.Type == r.Type));
+            Assert.Equal(d.Node.Children.Count, d.Children.Count(c => c.IsRoom));
+        Assert.Equal(2_000 / 6, t.Nodes.Count(n => n.IsRoom && n.Node.Type.Name == "Room"));
         // The way in is in the first district the rules name.
         Assert.Equal("Residential", t.NodeOf(t.Space.Entrances[0]).Node.Type.Name);
     }

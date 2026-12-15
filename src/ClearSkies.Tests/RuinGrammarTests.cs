@@ -34,8 +34,7 @@ public class RuinGrammarTests
             children: [ { type: Room, count: 2 } ]
         """;
 
-    private static int Count(RuinNode n, string type) =>
-        n.All().Sum(x => x.Requests.Where(r => r.Type.Name == type).Sum(r => r.Count));
+    private static int Count(RuinNode n, string type) => n.All().Count(x => x.Type.Name == type);
 
     [Fact]
     public void TheGamesRulesLoadAndExpand()
@@ -67,8 +66,8 @@ public class RuinGrammarTests
         // Every district holds something, and serves what was picked in it.
         Assert.All(town.Children, d =>
         {
-            Assert.NotEmpty(d.Requests);
-            Assert.Equal(d.Requests.Sum(r => r.Count * r.Type.Cost!.Sum()), d.Population);
+            Assert.NotEmpty(d.Children);
+            Assert.Equal(d.Children.Sum(r => r.Type.Cost!.Sum()), d.Population);
         });
     }
 
@@ -132,20 +131,56 @@ public class RuinGrammarTests
     public void SpaceLimitsThePicks()
     {
         var grammar = RuinGrammar.Load(Small);
-        var town = grammar.Expand(1, 10_000, (_, t) => t.Name == "House" ? 1 : 10, 50);
+        var town = grammar.Expand(1, 10_000, t => t.Name == "House" ? 1 : 10, 50);
         Assert.InRange(Count(town, "House") + 10 * Count(town, "Barracks"), 1, 50);
     }
 
     [Fact]
-    public void LayoutGrowsAPlacedHouseItsRooms()
+    public void AHouseIsMadeWithItsRooms()
     {
-        var grammar = RuinGrammar.Load(Small);
-        var ward = grammar.Expand(1, 1_000).Children.First(c => c.Type.Name == "Ward");
-        var houses = Assert.Single(ward.Requests);
-        var placed = grammar.Place(ward, houses, 10, 10);
-        Assert.Equal(100, placed.Area);
-        Assert.Same(ward, placed.Parent);
-        Assert.Equal(2, Assert.Single(placed.Requests).Count); // a house has 2 rooms
+        var town = RuinGrammar.Load(Small).Expand(1, 1_000);
+        var houses = town.All().Where(n => n.Type.Name == "House").ToList();
+        Assert.NotEmpty(houses);
+        Assert.All(houses, h =>
+        {
+            Assert.Equal("Ward", h.Parent!.Type.Name);
+            Assert.Equal(2, h.Children.Count(c => c.Type.Name == "Room")); // a house has 2 rooms
+            Assert.Equal(4, h.Population);
+        });
+    }
+
+    [Fact]
+    public void ABigDeepSettlementExpandsQuickly()
+    {
+        // Wards of blocks of houses of rooms, each level growing by picks: 50,000 people make ~37,000 nodes.
+        var grammar = RuinGrammar.Load("""
+            root: Town
+            types:
+              Town:  { style: grow, budget: { residential: 1 } }
+              Ward:  { style: grow }
+              Block: { style: grow }
+              House: { style: grow, size: { w: [10, 10], d: [10, 10], h: [5, 5] }, cost: { residential: 4 } }
+              Room:  { size: { w: [4, 4], d: [4, 4], h: [5, 5] } }
+              MoreWards:  { virtual: yes }
+              MoreBlocks: { virtual: yes }
+              MoreHouses: { virtual: yes }
+            rules:
+              - { type: Town, children: [ { type: Ward }, { type: MoreWards } ] }
+              - { type: MoreWards, weight: 0.01, children: [ { type: Ward }, { type: MoreWards } ] }
+              - { type: Ward, children: [ { type: Block }, { type: MoreBlocks } ] }
+              - { type: MoreBlocks, weight: 0.1, children: [ { type: Block }, { type: MoreBlocks } ] }
+              - { type: Block, children: [ { type: MoreHouses } ] }
+              - { type: MoreHouses, children: [ { type: House }, { type: MoreHouses } ] }
+              - { type: House, children: [ { type: Room, count: 2 } ] }
+            """);
+        grammar.Expand(1, 1_000); // (warm up)
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var town = grammar.Expand(2, 50_000);
+        sw.Stop();
+        Assert.Equal(12_500, Count(town, "House"));
+        Assert.True(town.All().Count() > 30_000);
+        Assert.True(Count(town, "Block") > 20, $"{Count(town, "Block")} blocks");
+        Assert.True(sw.ElapsedMilliseconds < 1_000, $"took {sw.ElapsedMilliseconds} ms");
     }
 
     [Theory]

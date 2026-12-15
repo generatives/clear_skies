@@ -49,13 +49,6 @@ public sealed record RuleChild(NodeType Type, IntRange Count)
     public bool IsFixedSize => Type.Size != null;
 }
 
-/// <summary>A fixed-size type the node asks its style to place, and exactly how many.</summary>
-public sealed class Request(NodeType type)
-{
-    public NodeType Type { get; } = type;
-    public int Count { get; internal set; }
-}
-
 /// <summary>A way to expand a type: its children. For a real type they're made under it; for a virtual type they take
 /// its place in its parent.</summary>
 public sealed class Rule(NodeType type)
@@ -65,9 +58,14 @@ public sealed class Rule(NodeType type)
     /// <summary>Population range it applies to (either end open), or null for any.</summary>
     public (long? Min, long? Max)? Population { get; internal set; }
     public List<RuleChild> Children { get; } = new();
-    /// <summary>What applying it costs at once, per resource (worked out when the rules load): its fixed-size children's
-    /// costs, and the cheapest way to make its real flexible children. Virtual children cost nothing: they may vanish.</summary>
+    /// <summary>What applying it costs at once, per resource (worked out when the rules load): everything it makes at
+    /// once with a cost, through real children made the cheapest way. Virtual children cost nothing: they may vanish.</summary>
     public int[] Cost { get; internal set; } = [];
+    /// <summary>It costs nothing at once.</summary>
+    public bool IsFree { get; internal set; }
+    /// <summary>For a free rule: the rules that cost something it can lead to, through free rules only. A free rule is
+    /// worth applying only while one of these fits.</summary>
+    public List<Rule> PaidReach { get; } = new();
 
     public bool Applies(long population) =>
         Population is not { } p || ((p.Min is not { } lo || population >= lo) && (p.Max is not { } hi || population < hi));
@@ -75,11 +73,10 @@ public sealed class Rule(NodeType type)
 
 /// <summary>
 /// The ruin grammar: node types and the rules that expand them, read from a YAML rules file (Resources/Ruins/rules.yaml;
-/// its header describes the format). <see cref="Expand"/> grows a settlement by rewriting: real nodes are expanded as
-/// soon as they're made, and virtual nodes stay in the tree as places it can grow. Then, step by step, the picker
-/// gathers every rule that could replace a virtual node and still fits the budgets, and applies one at random (by
-/// weight), until none fits. Fixed-size children become <see cref="RuinNode.Requests"/> that layout places and grows
-/// with <see cref="Place"/>.
+/// its header describes the format). <see cref="Expand"/> grows a settlement by rewriting: real nodes (fixed-size ones
+/// too) are expanded as soon as they're made, and virtual nodes are kept as places it can grow. Then, step by step, the
+/// picker gathers every rule that could replace a virtual node and still fits the budgets, and applies one at random
+/// (by weight), until none fits. Layout then places the tree as it is.
 /// </summary>
 public sealed class RuinGrammar
 {
@@ -96,20 +93,22 @@ public sealed class RuinGrammar
     /// <summary>The resource names budgets and costs are given in, in index order.</summary>
     public IReadOnlyList<string> Resources { get; }
     private readonly Dictionary<string, NodeType> _types;
-    /// <summary>Per type: the least cost, per resource, of anything that can be made under it (int.MaxValue for none).</summary>
-    private readonly Dictionary<NodeType, int[]> _leastUnder = new();
-    /// <summary>Per type: the cheapest of its rules, per resource.</summary>
-    private readonly Dictionary<NodeType, int[]> _typeMin = new();
+    /// <summary>Every virtual type's rules: the ones the picker chooses from.</summary>
+    private readonly List<Rule> _picks;
+    private readonly List<NodeType> _virtuals;
 
     private RuinGrammar(Dictionary<string, NodeType> types, NodeType root, List<string> resources)
     {
         _types = types;
         Root = root;
         Resources = resources;
-        // Worked out once from the rules: what each rule costs at once, and the least anything under a type costs.
-        foreach (var t in types.Values) if (!t.Virtual) MinCost(t);
-        foreach (var t in types.Values) foreach (var r in t.Rules) r.Cost = RuleCost(r);
-        LeastUnder();
+        _virtuals = types.Values.Where(t => t.Virtual).ToList();
+        _picks = _virtuals.SelectMany(t => t.Rules).ToList();
+        // Worked out once from the rules: what each rule costs at once, and which paid rules a free one leads to.
+        var least = new Dictionary<NodeType, int[]>();
+        foreach (var t in types.Values) foreach (var r in t.Rules) r.Cost = RuleCost(r, least);
+        foreach (var t in types.Values) foreach (var r in t.Rules) r.IsFree = r.Cost.All(c => c == 0);
+        foreach (var t in types.Values) foreach (var r in t.Rules) if (r.IsFree) Reach(r, r, new HashSet<Rule>());
     }
 
     /// <summary>The game's rules (Resources/Ruins/rules.yaml beside the program).</summary>
@@ -220,51 +219,43 @@ public sealed class RuinGrammar
     private static IntRange Range(List<int>? v, string where) =>
         v is { Count: 2 } && v[0] <= v[1] ? new IntRange(v[0], v[1]) : throw new FormatException($"Ruin rules: {where} needs [min, max]");
 
-    /// <summary>What a rule costs at once (see <see cref="Rule.Cost"/>).</summary>
-    private int[] RuleCost(Rule r)
+    /// <summary>What rule r costs at once (see <see cref="Rule.Cost"/>): its real children's own costs and, through their
+    /// cheapest rules (per resource), what they make at once in turn.</summary>
+    private int[] RuleCost(Rule r, Dictionary<NodeType, int[]> least)
     {
         var cost = new int[Resources.Count];
         foreach (var c in r.Children)
         {
-            if (c.Type.Virtual) continue;
-            var each = c.Type.Cost ?? (c.Type.Size == null ? MinCost(c.Type) : null);
-            if (each != null) for (int k = 0; k < cost.Length; k++) cost[k] += each[k] * c.Count.Min;
+            if (c.Type.Virtual || c.Count.Min == 0) continue;
+            var each = LeastCost(c.Type, least);
+            for (int k = 0; k < cost.Length; k++) cost[k] += each[k] * c.Count.Min;
         }
         return cost;
     }
 
-    /// <summary>The least a real node of type t costs at once, per resource, over its rules.</summary>
-    private int[] MinCost(NodeType t)
+    /// <summary>The least a real node of type t costs as it's made, per resource: its own cost and its cheapest rule's.</summary>
+    private int[] LeastCost(NodeType t, Dictionary<NodeType, int[]> least)
     {
-        if (_typeMin.TryGetValue(t, out var cost)) return cost;
-        cost = new int[Resources.Count];
+        if (least.TryGetValue(t, out var cost)) return cost;
+        cost = t.Cost?.ToArray() ?? new int[Resources.Count];
         if (t.Rules.Count > 0)
         {
-            var each = t.Rules.Select(RuleCost).ToList();
-            for (int k = 0; k < cost.Length; k++) cost[k] = each.Min(c => c[k]);
+            var each = t.Rules.Select(r => RuleCost(r, least)).ToList();
+            for (int k = 0; k < cost.Length; k++) cost[k] += each.Min(c => c[k]);
         }
-        return _typeMin[t] = cost;
+        return least[t] = cost;
     }
 
-    /// <summary>The least cost of anything that can be made under each type, through virtual types too (which can refer
-    /// to themselves): worked out until nothing changes.</summary>
-    private void LeastUnder()
+    /// <summary>Adds to free rule <paramref name="from"/>'s <see cref="Rule.PaidReach"/> the paid rules that r's children
+    /// (and the free rules of theirs, on down) could be expanded by.</summary>
+    private static void Reach(Rule from, Rule r, HashSet<Rule> seen)
     {
-        foreach (var t in _types.Values) _leastUnder[t] = Enumerable.Repeat(int.MaxValue, Resources.Count).ToArray();
-        for (bool changed = true; changed;)
+        foreach (var c in r.Children)
+        foreach (var x in c.Type.Rules)
         {
-            changed = false;
-            foreach (var t in _types.Values)
-            {
-                var least = _leastUnder[t];
-                foreach (var r in t.Rules)
-                foreach (var c in r.Children)
-                {
-                    var under = c.Type.Cost ?? _leastUnder[c.Type];
-                    for (int k = 0; k < least.Length; k++)
-                        if (under[k] > 0 && under[k] < least[k]) { least[k] = under[k]; changed = true; }
-                }
-            }
+            if (!seen.Add(x)) continue;
+            if (!x.IsFree) from.PaidReach.Add(x);
+            else Reach(from, x, seen);
         }
     }
 
@@ -275,200 +266,206 @@ public sealed class RuinGrammar
     }
 
     /// <summary>The working state of one <see cref="Expand"/>.</summary>
-    private sealed class Growth(int[] left, Func<RuinNode, NodeType, double>? spaceCost, double space, long population)
+    private sealed class Growth(int[] left, Func<NodeType, double>? spaceCost, double space, long population)
     {
         public readonly int[] Left = left;
-        public readonly Func<RuinNode, NodeType, double>? SpaceCost = spaceCost;
+        public readonly Func<NodeType, double>? SpaceCost = spaceCost;
         public readonly double Space = space;
         public double Used;
         public readonly long Population = population;
-        /// <summary>The virtual nodes in the tree.</summary>
-        public readonly List<RuinNode> Open = new();
+        /// <summary>Per rule, the least space it takes at once (worked out as needed).</summary>
+        public readonly Dictionary<Rule, double> RuleSpace = new();
+        /// <summary>Per virtual type: its places to grow.</summary>
+        public readonly Dictionary<NodeType, Places> Open = new();
+        /// <summary>Per node: its places to grow.</summary>
+        public readonly Dictionary<RuinNode, List<Open>> OpenIn = new();
+    }
+
+    /// <summary>One virtual type's places to grow (by slot), the sum tree of their pull, and how many still have any.</summary>
+    private sealed class Places
+    {
+        public readonly List<Open> BySlot = new();
+        public readonly SumTree Pull = new();
+        public int Live;
+    }
+
+    /// <summary>Some virtual nodes of one type in one parent: a place the settlement can still grow.</summary>
+    private sealed class Open(RuinNode parent, NodeType type, int slot)
+    {
+        public readonly RuinNode Parent = parent;
+        public readonly NodeType Type = type;
+        public readonly int Slot = slot;
+        public int Count;
+        public double Pull => Count * (JoinBase + Parent.Picks);
     }
 
     /// <summary>
     /// A settlement for <paramref name="population"/> people (see the class summary). The root's budgets (per person) are
     /// spent as nodes are made: a rule is applied only if its cost fits, and, if <paramref name="spaceCost"/> is given,
-    /// its fixed-size children fit the <paramref name="space"/> left. Each step picks a rule by weight among those that
-    /// could replace some virtual node, then one such node, leaning to parents that already hold more (see
-    /// <see cref="JoinBase"/>). Small districts then merge (<see cref="MergeBelow"/>) and empty ones go. The same seed
-    /// gives the same tree.
+    /// the space its fixed-size children take fits the <paramref name="space"/> left. Each step picks a rule by weight
+    /// among those that could replace some virtual node, then one such node, leaning to parents that already hold more
+    /// (see <see cref="JoinBase"/>). Small districts then merge (<see cref="MergeBelow"/>) and empty ones go. The same
+    /// seed gives the same tree.
     /// </summary>
-    /// <param name="spaceCost">Space one more of a fixed-size type takes in a node (layout's estimate), or null for no
-    /// limit on space.</param>
-    public RuinNode Expand(ulong seed, long population, Func<RuinNode, NodeType, double>? spaceCost = null, double space = double.PositiveInfinity)
+    /// <param name="spaceCost">Space a fixed-size type's box takes in a flexible node, with its share of the ways round
+    /// it (layout's estimate), or null for no limit on space.</param>
+    public RuinNode Expand(ulong seed, long population, Func<NodeType, double>? spaceCost = null, double space = double.PositiveInfinity)
     {
         var g = new Growth(Root.Budget!.Select(b => (int)(b * population)).ToArray(), spaceCost, space, population);
-        var root = new RuinNode(Root, null, 0, seed, population);
+        foreach (var v in _virtuals) g.Open[v] = new Places();
+        var root = new RuinNode(Root, null, seed, population);
         Grow(root, g);
         var rng = new SplitMix64Rng(seed ^ 0x9_1C4E5UL);
-        var byRule = new Dictionary<Rule, List<int>>();
         var rules = new List<Rule>();
-        bool lastFree = false;
 
         while (true)
         {
-            // Every rule that could replace some virtual node now, and where.
-            byRule.Clear();
+            // Every rule that could replace some virtual node now (where doesn't change what it costs).
             rules.Clear();
-            bool anyPaid = false;
-            for (int v = 0; v < g.Open.Count; v++)
-            {
-                var node = g.Open[v];
-                foreach (var r in node.Type.Rules)
-                {
-                    if (r.Weight <= 0 || !r.Applies(population) || !Fits(r, node.Parent!, g)) continue;
-                    anyPaid |= !IsFree(r);
-                    if (!byRule.TryGetValue(r, out var at)) { byRule[r] = at = new List<int>(); rules.Add(r); }
-                    at.Add(v);
-                }
-            }
-            // Only free rewrites left, straight after a free one: nothing they lead to fits either (out of space).
-            if (rules.Count == 0 || (!anyPaid && lastFree)) break;
+            foreach (var r in _picks)
+                if (r.Weight > 0 && g.Open[r.Type].Live > 0 && r.Applies(population) && Fits(r, g)) rules.Add(r);
+            if (rules.Count == 0) break;
 
             var rule = Pick(rules, r => r.Weight, ref rng);
-            int v0 = Pick(byRule[rule], v => JoinBase + g.Open[v].Parent!.Picks, ref rng);
-            var virt = g.Open[v0];
-            g.Open.RemoveAt(v0);
-            var parent = virt.Parent!;
-            parent.Children.Remove(virt);
-            lastFree = IsFree(rule);
-            Apply(rule, parent, g);
+            var places = g.Open[rule.Type];
+            var at = places.BySlot[places.Pull.Find(rng.NextFloat01())];
+            at.Count--;
+            if (at.Count == 0) places.Live--;
+            places.Pull.Set(at.Slot, at.Pull);
+            Apply(rule, at.Parent, g);
         }
 
-        // Districts with few picks join the biggest of their kind; places left to grow and empty districts are dropped.
+        // Districts with few picks join the biggest of their kind; empty districts are dropped.
         Merge(root);
         Prune(root);
         return root;
     }
 
-    private static bool IsFree(Rule r) => !r.Cost.Any(c => c > 0);
-
-    /// <summary>Rule r fits the budgets in parent: its cost, its fixed-size children's space, and, if it costs nothing,
-    /// something it leads to could still be paid for.</summary>
-    private bool Fits(Rule r, RuinNode parent, Growth g)
+    /// <summary>Rule r fits the budgets: its cost and space, and, if it costs nothing, something it leads to could still
+    /// be paid for (else it would only make empty places).</summary>
+    private bool Fits(Rule r, Growth g)
     {
-        if (!Within(r.Cost, g.Left)) return false;
-        if (g.SpaceCost != null && g.Used + MinSpace(r, parent, g.SpaceCost) > g.Space) return false;
-        if (!IsFree(r)) return true;
-        foreach (var c in r.Children)
-        {
-            var least = c.Type.Cost ?? _leastUnder[c.Type];
-            for (int k = 0; k < least.Length; k++) if (least[k] <= g.Left[k]) return true;
-        }
+        if (!Within(r.Cost, g.Left) || g.Used + LeastSpace(r, g) > g.Space) return false;
+        if (!r.IsFree) return true;
+        foreach (var x in r.PaidReach)
+            if (x.Weight > 0 && x.Applies(g.Population) && Within(x.Cost, g.Left) && g.Used + LeastSpace(x, g) <= g.Space) return true;
         return false;
     }
 
-    /// <summary>The space rule r's paid-for children take at once, made in parent (nodes it makes further down are
-    /// counted as if in parent too: near enough for a limit).</summary>
-    private static double MinSpace(Rule r, RuinNode parent, Func<RuinNode, NodeType, double> spaceCost)
+    /// <summary>The space rule r's fixed-size children take at once in flexible nodes (theirs, or real flexible ones it
+    /// makes, expanded the cheapest way; what's inside a box takes no more).</summary>
+    private double LeastSpace(Rule r, Growth g)
     {
-        double more = 0;
-        foreach (var c in r.Children)
-        {
-            if (c.Type.Virtual || c.Count.Min == 0) continue;
-            if (c.IsFixedSize) { if (c.Type.Cost != null) more += spaceCost(parent, c.Type) * c.Count.Min; }
-            else if (c.Type.Rules.Count > 0) more += c.Count.Min * c.Type.Rules.Min(x => MinSpace(x, parent, spaceCost));
-        }
-        return more;
+        if (g.SpaceCost == null) return 0;
+        if (g.RuleSpace.TryGetValue(r, out double s)) return s;
+        s = 0;
+        if (r.Type.Size == null)
+            foreach (var c in r.Children)
+            {
+                if (c.Type.Virtual || c.Count.Min == 0) continue;
+                if (c.IsFixedSize) s += g.SpaceCost(c.Type) * c.Count.Min;
+                else if (c.Type.Rules.Count > 0) s += c.Count.Min * c.Type.Rules.Min(x => LeastSpace(x, g));
+            }
+        return g.RuleSpace[r] = s;
     }
 
-    /// <summary>Makes rule r's children in parent: fixed-size ones as requests (charged), real flexible ones expanded at
-    /// once, virtual ones left open.</summary>
-    private void Apply(Rule r, RuinNode parent, Growth? g)
+    /// <summary>Makes rule r's children in parent: real ones (charged, and expanded at once), virtual ones as places to
+    /// grow (none in a fixed-size node: its box is set).</summary>
+    private void Apply(Rule r, RuinNode parent, Growth g)
     {
         var rng = new SplitMix64Rng(Mix(parent.Seed, (ulong)parent.Made + 0x5_17E5UL));
         foreach (var c in r.Children)
         {
             int n = c.Count.Max <= c.Count.Min ? c.Count.Min : c.Count.Min + (int)(rng.NextUInt64() % (ulong)(c.Count.Max - c.Count.Min + 1));
             if (n == 0) continue;
-            if (c.IsFixedSize)
+            if (c.Type.Virtual)
             {
-                var req = parent.Requests.FirstOrDefault(q => q.Type == c.Type);
-                if (req == null) parent.Requests.Add(req = new Request(c.Type));
-                req.Count += n;
-                if (g != null) Charge(parent, c.Type, n, g);
+                if (parent.Type.Size == null) AddOpen(parent, c.Type, n, g);
                 continue;
             }
             for (int i = 0; i < n; i++)
             {
-                var d = new RuinNode(c.Type, parent, parent.Children.Count, Mix(parent.Seed, (ulong)parent.Made++), 0);
+                var d = new RuinNode(c.Type, parent, Mix(parent.Seed, (ulong)parent.Made++), 0);
                 parent.Children.Add(d);
-                if (c.Type.Virtual) g?.Open.Add(d);
-                else Grow(d, g);
+                Charge(d, g);
+                Grow(d, g);
             }
         }
     }
 
-    private static void Charge(RuinNode at, NodeType type, int count, Growth g)
+    private static void AddOpen(RuinNode parent, NodeType type, int count, Growth g)
     {
-        if (type.Cost is not { } cost) return;
-        for (int k = 0; k < g.Left.Length; k++) g.Left[k] -= cost[k] * count;
-        if (g.SpaceCost != null) g.Used += g.SpaceCost(at, type) * count;
-        for (var n = at; n != null; n = n.Parent)
+        if (!g.OpenIn.TryGetValue(parent, out var here)) g.OpenIn[parent] = here = [];
+        var at = here.Find(o => o.Type == type);
+        var places = g.Open[type];
+        if (at == null)
         {
-            n.Picks += count;
-            if (n.Parent != null) n.Population += cost.Sum() * count;
+            here.Add(at = new Open(parent, type, places.Pull.Add()));
+            places.BySlot.Add(at);
+        }
+        if (at.Count == 0) places.Live++;
+        at.Count += count;
+        places.Pull.Set(at.Slot, at.Pull);
+    }
+
+    /// <summary>Takes a new node's cost from the budgets, and its box's space if it's in a flexible node; counts it as a
+    /// pick of everything over it (which pulls more picks their way).</summary>
+    private static void Charge(RuinNode node, Growth g)
+    {
+        var parent = node.Parent!;
+        if (g.SpaceCost != null && node.Type.Size != null && parent.Type.Size == null) g.Used += g.SpaceCost(node.Type);
+        if (node.Type.Cost is not { } cost) return;
+        for (int k = 0; k < g.Left.Length; k++) g.Left[k] -= cost[k];
+        node.Population = cost.Sum();
+        for (var n = parent; n != null; n = n.Parent)
+        {
+            n.Picks++;
+            if (n.Parent != null) n.Population += node.Population;
+            if (g.OpenIn.TryGetValue(n, out var here))
+                foreach (var o in here) if (o.Count > 0) g.Open[o.Type].Pull.Set(o.Slot, o.Pull);
         }
     }
 
     /// <summary>Expands a real node as it's made: picks its rule by weight among those that apply to the settlement's
-    /// population (and whose cost the budgets still hold, if any do: the root may overrun), and makes its children.</summary>
-    private void Grow(RuinNode node, Growth? g)
+    /// population (and fit the budgets, if any do: the root may overrun), and makes its children.</summary>
+    private void Grow(RuinNode node, Growth g)
     {
         var type = node.Type;
         if (type.IsRoom) return;
-        long population = g?.Population ?? node.Population;
-        var fits = type.Rules.Where(r => r.Applies(population)).ToList();
+        var fits = type.Rules.Where(r => r.Applies(g.Population)).ToList();
         if (fits.Count == 0) return; // (no rule for this many people: left as one room)
-        if (g != null && fits.Any(r => Within(r.Cost, g.Left))) fits.RemoveAll(r => !Within(r.Cost, g.Left));
+        if (fits.Any(r => Within(r.Cost, g.Left) && g.Used + LeastSpace(r, g) <= g.Space))
+            fits.RemoveAll(r => !Within(r.Cost, g.Left) || g.Used + LeastSpace(r, g) > g.Space);
         var rng = new SplitMix64Rng(node.Seed ^ 0x5EED_0F_7A1E5UL);
         node.Rule = Pick(fits, r => r.Weight, ref rng);
         Apply(node.Rule, node, g);
     }
 
-    /// <summary>A fixed-size child that layout placed for <paramref name="request"/> (one of the parent's), in a box
-    /// <paramref name="w"/> by <paramref name="d"/> blocks: added to the parent and expanded (virtual nodes in it are
-    /// dropped: there is no picking once layout runs).</summary>
-    public RuinNode Place(RuinNode parent, Request request, int w, int d)
-    {
-        int index = parent.Children.Count;
-        var child = new RuinNode(request.Type, parent, index, Mix(parent.Seed, (ulong)parent.Made++), request.Type.Cost?.Sum() ?? 0) { Area = (long)w * d };
-        parent.Children.Add(child);
-        Grow(child, null);
-        foreach (var n in child.All().ToList()) n.Children.RemoveAll(c => c.Type.Virtual);
-        return child;
-    }
-
+    /// <summary>Flexible nodes holding fewer than <see cref="MergeBelow"/> picks and no flexible nodes of their own hand
+    /// what they hold to the biggest of their type beside them.</summary>
     private static void Merge(RuinNode n)
     {
-        foreach (var group in n.Children.Where(c => c.Type.Size == null && !c.Type.Virtual && c.Rule != null).GroupBy(c => c.Type).ToList())
+        foreach (var group in n.Children.Where(c => c.Type.Size == null && c.Rule != null).GroupBy(c => c.Type).ToList())
         {
             var biggest = group.MaxBy(c => c.Picks)!;
             foreach (var small in group)
             {
-                if (small == biggest || small.Picks >= MergeBelow || small.Children.Any(c => !c.Type.Virtual)) continue;
-                foreach (var r in small.Requests)
-                {
-                    var into = biggest.Requests.FirstOrDefault(b => b.Type == r.Type);
-                    if (into == null) biggest.Requests.Add(into = new Request(r.Type));
-                    into.Count += r.Count;
-                    biggest.Picks += r.Count;
-                    biggest.Population += (long)r.Count * (r.Type.Cost?.Sum() ?? 0);
-                    r.Count = 0;
-                }
+                if (small == biggest || small.Picks >= MergeBelow || small.Children.Any(c => c.Type.Size == null)) continue;
+                foreach (var c in small.Children) { c.Parent = biggest; biggest.Children.Add(c); }
+                small.Children.Clear();
+                biggest.Picks += small.Picks;
+                biggest.Population += small.Population;
                 small.Picks = 0;
                 small.Population = 0;
             }
         }
-        foreach (var c in n.Children) if (c.Type.Size == null && !c.Type.Virtual) Merge(c);
+        foreach (var c in n.Children) if (c.Type.Size == null) Merge(c);
     }
 
     private static bool Prune(RuinNode n)
     {
-        n.Children.RemoveAll(c => c.Type.Virtual || (c.Type.Size == null && !Prune(c)));
-        n.Requests.RemoveAll(r => r.Count == 0);
-        return n.Parent == null || n.Children.Count > 0 || n.Requests.Count > 0;
+        n.Children.RemoveAll(c => c.Type.Size == null && !Prune(c));
+        return n.Parent == null || n.Children.Count > 0;
     }
 
     private static T Pick<T>(List<T> items, Func<T, double> weight, ref SplitMix64Rng rng)
@@ -487,6 +484,53 @@ public sealed class RuinGrammar
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
         z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
         return z ^ (z >> 31);
+    }
+
+    /// <summary>Weights in slots, with sums over powers of two (a Fenwick tree), so a slot is picked by weight in log time
+    /// however many there are, and a weight changes in log time too.</summary>
+    private sealed class SumTree
+    {
+        private double[] _w = new double[16], _sum = new double[16];
+        private int _count;
+
+        /// <summary>A new slot, weight 0.</summary>
+        public int Add()
+        {
+            if (_count == _w.Length)
+            {
+                Array.Resize(ref _w, _w.Length * 2);
+                _sum = (double[])_w.Clone();
+                for (int i = 1; i <= _sum.Length; i++)
+                    if (i + (i & -i) is int j && j <= _sum.Length) _sum[j - 1] += _sum[i - 1];
+            }
+            return _count++;
+        }
+
+        public void Set(int slot, double w)
+        {
+            double d = w - _w[slot];
+            _w[slot] = w;
+            for (int i = slot + 1; i <= _sum.Length; i += i & -i) _sum[i - 1] += d;
+        }
+
+        /// <summary>The slot at share <paramref name="u"/> (0-1) of the total weight.</summary>
+        public int Find(float u)
+        {
+            double total = 0;
+            for (int i = _sum.Length; i > 0; i -= i & -i) total += _sum[i - 1];
+            double x = u * total;
+            int pos = 0;
+            for (int step = _sum.Length; step > 0; step >>= 1)
+                if (pos + step <= _sum.Length && _sum[pos + step - 1] <= x) { pos += step; x -= _sum[pos - 1]; }
+            if (pos < _count && _w[pos] > 0) return pos;
+            // (rounding landed on an empty slot: take the nearest with weight)
+            for (int k = 1; k < _count; k++)
+            {
+                if (pos - k >= 0 && pos - k < _count && _w[pos - k] > 0) return pos - k;
+                if (pos + k < _count && _w[pos + k] > 0) return pos + k;
+            }
+            throw new InvalidOperationException("No slot has weight");
+        }
     }
 
     // YAML shapes.

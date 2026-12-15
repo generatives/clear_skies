@@ -22,7 +22,7 @@ public sealed class GrowStyle : ILayoutStyle
 
     public void Place(TreeLayout t, LayoutNode n, Rng rng)
     {
-        var kids = n.Node.Children.Select(c => t.AddChild(n, c)).ToList();
+        var kids = n.Node.Children.Where(c => c.Type.Size == null).Select(c => t.AddChild(n, c)).ToList();
         if (kids.Count > 0)
         {
             GrowBlobs(t, n, kids, rng);
@@ -31,7 +31,8 @@ public sealed class GrowStyle : ILayoutStyle
         HandOnPorts(t, n);
         t.OpenPorts(n, CellUse.Avenue);
         // Ways between its ports first, while there's room, so boxes pack round them and can't wall a port off.
-        if (n.Node.Requests.Count > 0 && n.Ports.Count > 1) t.Connect(n);
+        bool boxes = n.Node.Children.Any(c => c.Type.Size != null);
+        if (boxes && n.Ports.Count > 1) t.Connect(n);
         PackBoxes(t, n, rng);
     }
 
@@ -181,21 +182,21 @@ public sealed class GrowStyle : ILayoutStyle
     /// lands beside on its floor. Boxes several layers tall sit in tiers from n's top layer, so their floors line up.</summary>
     private static void PackBoxes(TreeLayout t, LayoutNode n, Rng rng)
     {
-        if (n.Node.Requests.Count == 0) return;
+        var todo = n.Node.Children.Where(c => c.Type.Size != null).ToList();
+        if (todo.Count == 0) return;
         var sp = t.Space;
         var order = FromPorts(t, n);
         if (order.Count == 0) return;
         int top = order.Min(sp.LayerOf);
-        foreach (var r in n.Node.Requests)
+        // In order, each at the next free cell it fits; then, for any it couldn't fit, again at their least size.
+        for (int pass = 0; pass < 2; pass++)
         {
-            int got = 0;
-            // (then, for any it couldn't fit, again at their least size)
-            for (int pass = 0; pass < 2; pass++)
+            int next = 0;
             foreach (int c in order)
             {
-                if (got >= r.Count) break;
+                if (next >= todo.Count) break;
                 if (!t.IsFree(n, c)) continue;
-                var (w, d, layers, h) = TreeLayout.PickSize(r, rng, least: pass == 1);
+                var (w, d, layers, h) = TreeLayout.PickSize(todo[next].Type, rng, least: pass == 1);
                 int f = sp.LayerOf(c), bottom = top + (f - top) / layers * layers + layers - 1;
                 int i = sp.IOf(c), j = sp.JOf(c);
                 CellBox? fit = null;
@@ -207,10 +208,9 @@ public sealed class GrowStyle : ILayoutStyle
                     if (t.Fits(n, b) && !WallsInWay(t, n, b)) fit = b;
                 }
                 if (fit is not { } box) continue;
-                var room = t.PlaceBox(n, r, box);
-                got++;
-                OpenToNeighbours(t, n, room);
+                OpenToNeighbours(t, n, t.PlaceBox(n, todo[next++], box));
             }
+            todo = todo[next..];
         }
     }
 

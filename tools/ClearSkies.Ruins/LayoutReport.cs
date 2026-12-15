@@ -42,7 +42,7 @@ static class LayoutReport
             long roomCells = d.Children.Where(c => c.IsRoom).Sum(c => (long)c.Box!.Value.Width * c.Box.Value.Depth * c.Box.Value.Layers);
             long ways = own.Count(c => sp.Owner[c] == d.Id && RuinSpace.IsWay(sp.Use[c]));
             var layers = own.Select(sp.LayerOf).ToList();
-            int asked = d.Node.Requests.Sum(r => r.Count);
+            int asked = d.Node.Children.Count(c => c.Type.Size != null);
             Console.WriteLine($"  {d.Node.Type.Name,-12} #{d.Id,-4} serves {d.Node.Population,6:N0}, {own.Count * 16 / 1e3,6:0} k blocks², layers {(layers.Count > 0 ? layers.Min() : 0)}-{(layers.Count > 0 ? layers.Max() : 0)}, " +
                               $"{rooms,5} of {asked} rooms ({100.0 * roomCells / Math.Max(1, own.Count):0}% of it), ways {100.0 * ways / Math.Max(1, own.Count):0}%, " +
                               $"{d.Ports.Count} ports ({d.Ports.Count(p => p.Outside < 0)} to the surface)");
@@ -56,6 +56,7 @@ static class LayoutReport
             Console.WriteLine($"  {d.Node.Type.Name,-12} #{d.Id,-4} {got} of {all} rooms reached; ports {ports}");
         }
         Console.WriteLine();
+        Console.WriteLine($"Boxes with no room found (left out) {t.Unplaced.Count}");
         Console.WriteLine($"Entrances {sp.Entrances.Count}, shafts {sp.Shafts.Count}, rooms dropped (walled in) {t.Nodes.Count(n => n.Dropped)}, other joins that found no way {t.FailedJoins}");
         Console.WriteLine($"Reachable from the entrances: {reach.RoomsReached:N0} of {reach.Rooms:N0} rooms ({100 * reach.RoomShare:0.0}%), " +
                           $"{reach.WaysReached:N0} of {reach.WayCells:N0} way cells");

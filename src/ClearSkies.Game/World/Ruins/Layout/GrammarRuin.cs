@@ -49,12 +49,12 @@ public sealed class GrammarRuin
         // Not enough rock for all of it: spend the budgets again with the space the site found as one more limit.
         if (site.Area < site.TargetArea)
         {
-            root = grammar.Expand(seed, settings.Population, TreeLayout.PickCells, site.Area / (RuinSpace.Cell * RuinSpace.Cell));
+            root = grammar.Expand(seed, settings.Population, TreeLayout.SpaceCells, site.Area / (RuinSpace.Cell * RuinSpace.Cell));
         }
         var space = RuinSpace.Of(site);
         times[0] = sw.Elapsed; sw.Restart();
 
-        var layout = TreeLayout.Run(space, grammar, root, site.Entrances.Select(e => space.Index(e.Floor, e.Cell % site.Nx, e.Cell / site.Nx)));
+        var layout = TreeLayout.Run(space, root, site.Entrances.Select(e => space.Index(e.Floor, e.Cell % site.Nx, e.Cell / site.Nx)));
         times[2] = sw.Elapsed; sw.Restart();
 
         var (boxes, towers) = ToBoxes(layout);

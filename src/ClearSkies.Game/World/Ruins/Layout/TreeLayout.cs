@@ -6,8 +6,8 @@ namespace ClearSkies.Game.Ruins.Layout;
 /// <summary>How a layout style places a node's children in its cells (see the design doc's style contract).</summary>
 public interface ILayoutStyle
 {
-    /// <summary>Gives each of the node's flexible children cells, places its fixed-size children as boxes (as many as its
-    /// requests ask and fit), and carves the node's own ways. Ports on the node's wall it can't use itself it hands on to
+    /// <summary>Gives each of the node's flexible children cells, places its fixed-size children as boxes (as many as
+    /// fit), and carves the node's own ways. Ports on the node's wall it can't use itself it hands on to
     /// the child that owns their cell. Whatever it leaves unconnected, <see cref="TreeLayout"/> joins up after it.</summary>
     void Place(TreeLayout layout, LayoutNode node, Rng rng);
 
@@ -21,8 +21,8 @@ public interface ILayoutStyle
 /// <summary>
 /// Lays a settlement's tree out in a ruin's space, top down: each node's style places its children in the node's
 /// cells, then every part of the node is joined up (by doors where they touch, else by passages through its free
-/// cells), then each child is laid out in turn. Fixed-size children are made (<see cref="RuinGrammar.Place"/>) as
-/// their boxes are placed.
+/// cells), then each child is laid out in turn. Fixed-size children its style found no room for are taken out of the
+/// tree (<see cref="Unplaced"/>).
 /// </summary>
 public sealed class TreeLayout
 {
@@ -37,18 +37,19 @@ public sealed class TreeLayout
     };
 
     public RuinSpace Space { get; }
-    public RuinGrammar Grammar { get; }
     public List<LayoutNode> Nodes { get; } = [];
     public LayoutNode Root { get; }
     /// <summary>Joins that found no way through (a part left unreachable; rooms alone are dropped instead): the node, and a
     /// cell of the part.</summary>
     public List<(LayoutNode Node, int Cell)> Failures { get; } = [];
     public int FailedJoins => Failures.Count;
+    /// <summary>Fixed-size nodes no box was found for: taken out of the tree.</summary>
+    public List<RuinNode> Unplaced { get; } = [];
     public TimeSpan Time { get; private set; }
 
-    private TreeLayout(RuinSpace space, RuinGrammar grammar, RuinNode root)
+    private TreeLayout(RuinSpace space, RuinNode root)
     {
-        Space = space; Grammar = grammar;
+        Space = space;
         Root = new LayoutNode(root, 0, null);
         Nodes.Add(Root);
         for (int c = 0; c < space.Owner.Length; c++) if (space.Owner[c] == 0) Root.Cells.Add(c);
@@ -56,10 +57,10 @@ public sealed class TreeLayout
 
     /// <summary>Lays <paramref name="root"/> out in <paramref name="space"/> (whose cells it owns), with ways in from the
     /// surface at <paramref name="entrances"/> (cells on its layers; each moved to the nearest cell the ruin has).</summary>
-    public static TreeLayout Run(RuinSpace space, RuinGrammar grammar, RuinNode root, IEnumerable<int> entrances)
+    public static TreeLayout Run(RuinSpace space, RuinNode root, IEnumerable<int> entrances)
     {
         var sw = Stopwatch.StartNew();
-        var t = new TreeLayout(space, grammar, root);
+        var t = new TreeLayout(space, root);
         foreach (int e in entrances)
             if (t.Nearest(t.Root, e, 6) is int c && t.Space.Entrances.All(x => x != c)) t.AddEntrance(t.Root, c);
         var todo = new Stack<LayoutNode>();
@@ -68,6 +69,7 @@ public sealed class TreeLayout
         {
             if (n.IsRoom || n.Node.IsRoom) continue;
             StyleOf(n.Node).Place(t, n, new Rng(n.Node.Seed ^ 0x1A_9007UL));
+            t.DropUnplaced(n);
             foreach (var ch in n.Children)
                 if (!ch.IsRoom)
                 {
@@ -81,6 +83,14 @@ public sealed class TreeLayout
         return t;
     }
 
+    /// <summary>Takes n's fixed-size children that its style didn't place out of the tree.</summary>
+    private void DropUnplaced(LayoutNode n)
+    {
+        var placed = n.Children.Select(c => c.Node).ToHashSet();
+        foreach (var c in n.Node.Children) if (c.Type.Size != null && !placed.Contains(c)) Unplaced.Add(c);
+        n.Node.Children.RemoveAll(c => c.Type.Size != null && !placed.Contains(c));
+    }
+
     /// <summary>The style that lays n out.</summary>
     public static ILayoutStyle StyleOf(RuinNode n)
     {
@@ -91,13 +101,15 @@ public sealed class TreeLayout
     /// <summary>Extra room a node leaves round its flexible children, for the passages between them.</summary>
     public const float Between = 1.1f;
 
-    /// <summary>The cells node n needs: its boxes at their middle size, spread by its style, and its flexible children's
-    /// needs with room between them.</summary>
+    /// <summary>The cells flexible node n needs: its boxes at their middle size, spread by its style, and its flexible
+    /// children's needs with room between them.</summary>
     public static long CellsFor(RuinNode n)
     {
-        if (n.Type.IsRoom || n.Rule == null) return 0;
-        double boxes = n.Requests.Sum(r => r.Count * BoxCells(r.Type.Size!));
-        double kids = n.Children.Where(c => c.Type.Size == null).Sum(c => (double)CellsFor(c));
+        if (n.Type.Size != null || n.Rule == null) return 0;
+        double boxes = 0, kids = 0;
+        foreach (var c in n.Children)
+            if (c.Type.Size is { } s) boxes += BoxCells(s);
+            else kids += CellsFor(c);
         return (long)Math.Ceiling(boxes > 0 ? boxes * StyleOf(n).Spread + StyleOf(n).BaseCells : 0) + (long)Math.Ceiling(kids * Between);
     }
 
@@ -105,14 +117,11 @@ public sealed class TreeLayout
     public static double BoxCells(BoxSize s) =>
         (double)Math.Max(1, s.W.Mid / Cell) * Math.Max(1, s.D.Mid / Cell) * Math.Max(1, (s.H.Mid + Pitch - 1) / Pitch);
 
-    /// <summary>What one more <paramref name="type"/> picked in node n adds to <see cref="CellsFor"/> of the root: its box,
-    /// spread by n's style, with room between for every flexible node above it.</summary>
-    public static double PickCells(RuinNode n, NodeType type)
-    {
-        int depth = 0;
-        for (var p = n.Parent; p != null; p = p.Parent) depth++;
-        return BoxCells(type.Size!) * StyleOf(n).Spread * Math.Pow(Between, depth);
-    }
+    /// <summary>About what one more fixed-size <paramref name="type"/> adds to <see cref="CellsFor"/> of the root: its box,
+    /// spread by the widest style, with room between for a district and the settlement over it. (A limit for the grammar,
+    /// which doesn't know where a type will go.)</summary>
+    public static double SpaceCells(NodeType type) =>
+        BoxCells(type.Size!) * Styles.Values.Max(s => s.Spread) * Between * Between;
 
     // ---- Cells
 
@@ -155,11 +164,11 @@ public sealed class TreeLayout
 
     // ---- Boxes
 
-    /// <summary>A box for one of <paramref name="request"/>'s children: size in cells and layers picked in its type's
-    /// range (or the least it can be), the room's height growing with its floor.</summary>
-    public static (int W, int D, int Layers, int Height) PickSize(Request request, Rng rng, bool least = false)
+    /// <summary>A box for a fixed-size <paramref name="type"/>: size in cells and layers picked in its range (or the least
+    /// it can be), the room's height growing with its floor.</summary>
+    public static (int W, int D, int Layers, int Height) PickSize(NodeType type, Rng rng, bool least = false)
     {
-        var s = request.Type.Size!;
+        var s = type.Size!;
         int Cells(IntRange r)
         {
             int lo = Math.Max(1, (r.Min + Cell - 1) / Cell), hi = Math.Max(lo, r.Max / Cell);
@@ -185,10 +194,10 @@ public sealed class TreeLayout
         return true;
     }
 
-    /// <summary>Makes a child of n for <paramref name="request"/> in box b (which must fit).</summary>
-    public LayoutNode PlaceBox(LayoutNode n, Request request, CellBox b)
+    /// <summary>Places n's fixed-size child <paramref name="node"/> in box b (which must fit).</summary>
+    public LayoutNode PlaceBox(LayoutNode n, RuinNode node, CellBox b)
     {
-        var node = Grammar.Place(n.Node, request, b.Width * Cell, b.Depth * Cell);
+        node.Area = (long)b.Width * b.Depth * Cell * Cell;
         var ch = AddChild(n, node, b);
         var use = node.IsRoom ? CellUse.Box : CellUse.Free;
         for (int f = b.Top; f <= b.Bottom; f++)
