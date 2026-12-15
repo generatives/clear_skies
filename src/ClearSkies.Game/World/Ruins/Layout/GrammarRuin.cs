@@ -16,10 +16,6 @@ public readonly record struct Reach(int Rooms, int RoomsReached, int WayCells, i
 /// </summary>
 public sealed class GrammarRuin
 {
-    /// <summary>Share of the ground the site grows through that is far enough from the surface and gaps to use (see
-    /// <see cref="RuinSettings.FloorShare"/>).</summary>
-    public const float FloorShare = 0.8f;
-
     public readonly RuinSite Site;
     public readonly RuinSpace Space;
     public readonly TreeLayout Layout;
@@ -47,7 +43,7 @@ public sealed class GrammarRuin
         {
             Population = settings.Population, Area = need * RuinSpace.Cell * RuinSpace.Cell,
             MaxFloors = settings.MaxFloors, Aspect = settings.Aspect, GapCost = settings.GapCost,
-            PieceEntranceArea = settings.PieceEntranceArea, Roughness = settings.Roughness, FloorShare = FloorShare,
+            PieceEntranceArea = settings.PieceEntranceArea, Roughness = settings.Roughness, FloorShare = settings.FloorShare,
         };
         var site = RuinSite.Build(sample, island, siteSettings);
         // Not enough rock for all of it: spend the budgets again with the space the site found as one more limit.

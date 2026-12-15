@@ -12,7 +12,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\ClearSkies.Game\ClearSkies.Game.csproj" />
-    <PackageReference Include="StbImageWriteSharp" Version="1.16.7" />
   </ItemGroup>
 
 </Project>

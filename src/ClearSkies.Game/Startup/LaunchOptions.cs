@@ -75,7 +75,7 @@ public sealed record LaunchOptions
     /// settings out in a new --world.</summary>
     public LandscapeSettings Terrain { get; init; } = new();
 
-    /// <summary>--ruins name=value,...: ruins under the islands (see RuinWorldSettings), e.g. --ruins model=grid or
+    /// <summary>--ruins name=value,...: ruins under the islands (see RuinWorldSettings), e.g. --ruins population=5000 or
     /// --ruins off. Like --terrain, a world's chunks already saved keep what they had.</summary>
     public ClearSkies.Game.Ruins.RuinWorldSettings Ruins { get; init; } = new();
 

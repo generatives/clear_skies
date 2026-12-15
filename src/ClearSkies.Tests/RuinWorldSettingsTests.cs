@@ -6,20 +6,13 @@ namespace ClearSkies.Tests;
 public class RuinWorldSettingsTests
 {
     [Fact]
-    public void DefaultsToGrammarRuinsOn()
-    {
-        var s = RuinWorldSettings.Parse(null);
-        Assert.True(s.Enabled);
-        Assert.Equal("grammar", s.Model);
-    }
+    public void DefaultsToRuinsOn() => Assert.True(RuinWorldSettings.Parse(null).Enabled);
 
     [Fact]
-    public void ParsesOffModelAndPopulation()
+    public void ParsesOffAndPopulation()
     {
         Assert.False(RuinWorldSettings.Parse("off").Enabled);
-        var s = RuinWorldSettings.Parse("model=grid, population=60000");
-        Assert.Equal("grid", s.Model);
-        Assert.Equal(60000, s.Ruin.Population);
+        Assert.Equal(60000, RuinWorldSettings.Parse("population=60000").Ruin.Population);
     }
 
     [Fact]

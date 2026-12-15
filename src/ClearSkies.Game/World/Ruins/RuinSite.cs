@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using ClearSkies.Game.Generation;
 
 namespace ClearSkies.Game.Ruins;
@@ -6,9 +5,10 @@ namespace ClearSkies.Game.Ruins;
 /// <summary>What a ruin is asked for: how much floor it needs, and the shape it grows in.</summary>
 public sealed class RuinSettings
 {
-    /// <summary>Stand-in for the population stages: the ruin needs Population × AreaPerPerson blocks² of floor.</summary>
+    /// <summary>People the settlement is for (see Grammar.RuinGrammar.Expand).</summary>
     public int Population = 2_000;
-    public float AreaPerPerson = 40f;
+    /// <summary>The floor it needs (blocks²): set from what the settlement's tree needs.</summary>
+    public long Area;
     /// <summary>Deepest it goes, in floors below the top floor.</summary>
     public int MaxFloors = 40;
     /// <summary>Width over height: going down a block costs Aspect / 2 blocks across, so it grows to about Aspect
@@ -21,12 +21,9 @@ public sealed class RuinSettings
     public int PieceEntranceArea = 40_000;
     /// <summary>How much the cost of a step varies (0-1), in blobs of RuinSite.RoughScale cells: a ragged edge.</summary>
     public float Roughness = 0.7f;
-    /// <summary>How much of the solid ground it grows through counts towards the floor it needs: for V0, the share that
-    /// ends up as plots (about 0.45 where plots are packed, times RuinLayout.Fill's thinning, which leaves about 30% of
-    /// plot spots bare); for the grammar, the share left after cells too near the surface or a gap drop out.</summary>
-    public float FloorShare = 0.45f * 0.7f;
-    /// <summary>The floor it needs (blocks²), if not Population x AreaPerPerson.</summary>
-    public long? Area;
+    /// <summary>How much of the solid ground it grows through counts towards the floor it needs: the share left after
+    /// cells too near the surface or a gap drop out.</summary>
+    public float FloorShare = 0.8f;
 }
 
 /// <summary>
@@ -54,7 +51,7 @@ public sealed class RuinSite
     public const int BridgeCells = 16;
     /// <summary>A drop (blocks) between neighbouring cells that parts pieces: a crack's edge, with land far below.</summary>
     public const int Cliff = 16;
-    /// <summary>Cells of border the grid keeps round the ruin (so maps show the land round it).</summary>
+    /// <summary>Cells of border the grid keeps round the ruin.</summary>
     public const int Border = 24;
     /// <summary>Cells across a blob of the growth's rough cost.</summary>
     public const int RoughScale = 24;
@@ -87,17 +84,12 @@ public sealed class RuinSite
     public readonly List<(int Cell, int Floor)> Entrances = [];
     /// <summary>The main entrance's cell.</summary>
     public int Centre => Entrances[0].Cell;
-    public readonly int IslandLandCells;
-    public readonly int RegionCells, RegionLandCells;
     public readonly long TargetArea;
     /// <summary>The floor area it grew to: TargetArea, or less if it ran out of rock.</summary>
     public readonly double Area;
-    public readonly TimeSpan RegionTime;
-    /// <summary>What the site was picked from: the landmass, which island of it, and (over the whole landmass, for
-    /// maps) which cells are in the region.</summary>
+    /// <summary>What the site was picked from: the landmass and which island of it.</summary>
     public readonly LandmassSample Sample;
     public readonly int Island;
-    public readonly bool[] LandmassRegion;
     /// <summary>Per cell: in some floor's region.</summary>
     public readonly bool[] Region;
 
@@ -125,9 +117,7 @@ public sealed class RuinSite
     private RuinSite(LandmassSample sample, int island, RuinSettings settings)
     {
         Seed = sample.Seed; Landmass = sample.Landmass; Sample = sample; Island = island;
-        var sw = Stopwatch.StartNew();
         int fnx = sample.Nx, fnz = sample.Nz, fn = fnx * fnz;
-        IslandLandCells = sample.IslandLand[island];
 
         // What the ground is like in landmass cell c for a floor at height y.
         Ground GroundAt(int c, int y)
@@ -189,7 +179,7 @@ public sealed class RuinSite
 
         // Growth, cheapest first, over (floor, cell) nodes. Each node's best cost so far and the gap cells run into it.
         float PlotShare = settings.FloorShare;
-        TargetArea = settings.Area ?? (long)(settings.Population * settings.AreaPerPerson);
+        TargetArea = settings.Area;
         float down = FloorPitch * settings.Aspect / 2, diag = MathF.Sqrt(2);
         // Smooth noise on the cost of each step, so the edge wanders instead of tracing an octagon.
         float Rough(int c, int f)
@@ -275,13 +265,10 @@ public sealed class RuinSite
         foreach (long k in done) regions[k / fn][k % fn] = true;
         var union = new bool[fn];
         foreach (var r in regions) for (int c = 0; c < fn; c++) union[c] |= r[c];
-        LandmassRegion = union;
         int ri0 = int.MaxValue, rj0 = int.MaxValue, ri1 = int.MinValue, rj1 = int.MinValue;
         for (int c = 0; c < fn; c++)
         {
             if (!union[c]) continue;
-            RegionCells++;
-            if (sample.Land[c]) RegionLandCells++;
             int i = c % fnx, j = c / fnx;
             ri0 = Math.Min(ri0, i); rj0 = Math.Min(rj0, j); ri1 = Math.Max(ri1, i); rj1 = Math.Max(rj1, j);
         }
@@ -310,7 +297,6 @@ public sealed class RuinSite
             var (c, f) = Entrances[e];
             Entrances[e] = ((c % fnx - ri0) + Nx * (c / fnx - rj0), f);
         }
-        RegionTime = sw.Elapsed;
     }
 
     /// <summary>The ruin site on island <paramref name="island"/> of a sampled landmass (0 is the biggest).</summary>

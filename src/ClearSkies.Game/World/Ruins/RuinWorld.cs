@@ -5,20 +5,17 @@ using ClearSkies.Game.Generation;
 
 namespace ClearSkies.Game.Ruins;
 
-/// <summary>What --ruins asks for: off, or which layout model and how many people a big island's ruin is for.</summary>
+/// <summary>What --ruins asks for: off, or how many people a big island's ruin is for.</summary>
 public sealed class RuinWorldSettings
 {
     public bool Enabled = true;
-    /// <summary>"grammar" (the settlement grammar, see Layout.GrammarRuin) or one of V0's layout models.</summary>
-    public string Model = "grammar";
     public RuinSettings Ruin = new();
     /// <summary>Islands with less land than this (blocks²) get no ruin.</summary>
     public long MinIslandLand = 1_000_000;
     /// <summary>An island with this much land (blocks²) or more gets the full population; smaller ones get their share.</summary>
     public long FullIslandLand = 4_000_000;
 
-    /// <summary>Comma-separated name=value pairs: off, model=grammar|grid|arterial|hub|spine, population, area-per-person,
-    /// aspect, gap-cost, min-island, full-island.</summary>
+    /// <summary>Comma-separated name=value pairs: off, population, aspect, gap-cost, min-island, full-island.</summary>
     public static RuinWorldSettings Parse(string? text)
     {
         var s = new RuinWorldSettings();
@@ -31,9 +28,7 @@ public sealed class RuinWorldSettings
             switch (name)
             {
                 case "off": s.Enabled = false; break;
-                case "model": s.Model = value; break;
                 case "population": s.Ruin.Population = int.Parse(value, c); break;
-                case "area-per-person": s.Ruin.AreaPerPerson = float.Parse(value, c); break;
                 case "aspect": s.Ruin.Aspect = float.Parse(value, c); break;
                 case "gap-cost": s.Ruin.GapCost = float.Parse(value, c); break;
                 case "min-island": s.MinIslandLand = long.Parse(value, c); break;
@@ -47,8 +42,7 @@ public sealed class RuinWorldSettings
 
 /// <summary>
 /// Ruins in the world, landmass by landmass: the first time a chunk of a landmass is generated, the landmass is
-/// sampled (see <see cref="LandmassSample"/>) and every island big enough gets a ruin (see <see cref="RuinSite"/>,
-/// <see cref="RuinLayout"/>), laid out and indexed by chunk (see <see cref="RuinCarving"/>) and kept, so every chunk
+/// sampled (see <see cref="LandmassSample"/>) and every island big enough gets a ruin (see Layout.GrammarRuin), laid out and indexed by chunk (see <see cref="RuinCarving"/>) and kept, so every chunk
 /// of it agrees; then each chunk is carved as it's generated. Given the game's <see cref="Landscape"/>, it samples the
 /// ground worn as the game wears it, so ruins stay under the eroded surface. All from the seed, so every machine makes the same ruins.
 /// </summary>
@@ -71,8 +65,6 @@ public sealed class RuinWorld(ulong seed, RuinWorldSettings settings, Landscape?
     {
         var sw = Stopwatch.StartNew();
         var sample = new LandmassSample(seed, landmass, landscape);
-        bool grammar = settings.Model == "grammar";
-        var model = RuinLayout.Models.FirstOrDefault(m => m.Name == settings.Model) ?? RuinLayout.Models[0];
         var ruins = new List<RuinCarving>();
         const long CellArea = RuinSite.Cell * RuinSite.Cell;
         for (int island = 0; island < sample.Islands; island++)
@@ -82,18 +74,10 @@ public sealed class RuinWorld(ulong seed, RuinWorldSettings settings, Landscape?
             var ruin = new RuinSettings
             {
                 Population = (int)(settings.Ruin.Population * Math.Min(1.0, land / (double)settings.FullIslandLand)),
-                AreaPerPerson = settings.Ruin.AreaPerPerson, MaxFloors = settings.Ruin.MaxFloors, Aspect = settings.Ruin.Aspect,
-                GapCost = settings.Ruin.GapCost, PieceEntranceArea = settings.Ruin.PieceEntranceArea, Roughness = settings.Ruin.Roughness,
-                FloorShare = settings.Ruin.FloorShare,
+                MaxFloors = settings.Ruin.MaxFloors, Aspect = settings.Ruin.Aspect, GapCost = settings.Ruin.GapCost,
+                PieceEntranceArea = settings.Ruin.PieceEntranceArea, Roughness = settings.Ruin.Roughness, FloorShare = settings.Ruin.FloorShare,
             };
-            if (grammar)
-            {
-                ruins.Add(Layout.GrammarRuin.Build(sample, island, ruin, _grammar.Value).Carving);
-                continue;
-            }
-            var site = RuinSite.Build(sample, island, ruin);
-            if (site.Floors == 0) continue;
-            ruins.Add(new RuinCarving(RuinLayout.Generate(site, model)));
+            ruins.Add(Layout.GrammarRuin.Build(sample, island, ruin, _grammar.Value).Carving);
         }
         Console.WriteLine($"Ruins: landmass {landmass}, {ruins.Count} ruins laid out in {sw.Elapsed.TotalSeconds:0.0} s");
         return ruins.ToArray();
