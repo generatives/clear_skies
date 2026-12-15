@@ -12,9 +12,12 @@ using ClearSkies.Game.Ruins;
 //       [--population 150000] [--area-per-person 40] [--max-floors 40] [--island 0] [--model all|grid|arterial|hub|spine] [--gen-sample 200]
 //       [--out ruins-out] [--in-world]
 //   ... -- --grammar [--rules path.yaml] [--population 150000] [--land 16000000] [--seed 1337] [--full]
+//   ... -- --layout [--rules path.yaml] [--population 150000] [--cell 1 -1] [--island 0] [--worn]
 //
 // --grammar expands the ruin grammar (see ClearSkies.Game.Ruins.Grammar) for a settlement of that population on that
 // much land (blocks²) and prints its tree (--full: every node, not one of each run), node counts and timing; then stops.
+// --layout builds the grammar ruin (see ClearSkies.Game.Ruins.Layout) on the landmass and reports timing, districts,
+// reachability and carving cost; --worn samples the ground as the game wears it (slow: erosion) and checks none shows.
 // --in-world also generates real chunks through the game's generator with ruins on (see RuinWorld) and draws an upright
 // slice through the main entrance (world-slice.png). With no --cell it takes the spawn's landmass; --island picks one of its islands (0 is the biggest). RUINS_DEBUG=1 also
 // prints how many rooms are reachable on each floor.
@@ -25,7 +28,7 @@ ulong seed = 1337;
 (int X, int Z)? cell = null;
 var settings = new RuinSettings();
 string model = "all", outDir = "ruins-out";
-bool inWorld = false, grammar = false, full = false;
+bool inWorld = false, grammar = false, full = false, layout = false, worn = false;
 string? rulesPath = null;
 long land = 16_000_000;
 int genSample = 200, island = 0;
@@ -51,6 +54,8 @@ for (int a = 0; a < args.Length; a++)
         case "--rules": rulesPath = args[++a]; break;
         case "--land": land = long.Parse(args[++a]); break;
         case "--full": full = true; break;
+        case "--layout": layout = true; break;
+        case "--worn": worn = true; break;
         case "--at":
         {
             // Every ruin the game makes on the landmass (x, z) is on, and where their entrances are; then stop.
@@ -60,12 +65,12 @@ for (int a = 0; a < args.Length; a++)
             var w = new RuinWorld(seed, new RuinWorldSettings { Ruin = settings }, new Landscape(seed, new LandscapeSettings()));
             foreach (var r in w.At(ax, az))
             {
-                var st = r.Plan.Site;
+                var st = r.Site;
                 Console.WriteLine($"  island {st.Island}: {st.Floors} floors, y {st.TopY} down to {st.FloorY(st.Floors - 1)}, {st.Nx * RuinSite.Cell} x {st.Nz * RuinSite.Cell} blocks from ({st.X0}, {st.Z0})");
-                foreach (var (ec, fl) in st.Entrances)
+                foreach (var t in r.Towers)
                 {
-                    int x = st.X0 + ec % st.Nx * RuinSite.Cell + RuinSite.Cell / 2, z = st.Z0 + ec / st.Nx * RuinSite.Cell + RuinSite.Cell / 2;
-                    Console.WriteLine($"    entrance at ({x}, {z}), ground y {st.Surface[ec]}, down to floor {fl}; {Math.Sqrt((x - ax) * (x - ax) + (z - az) * (z - az)):0} blocks away");
+                    int x = (t.X0 + t.X1) / 2, z = (t.Z0 + t.Z1) / 2;
+                    Console.WriteLine($"    entrance tower at ({x}, {z}), ground y {t.Y0 - 1}; {Math.Sqrt((x - ax) * (x - ax) + (z - az) * (z - az)):0} blocks away");
                 }
             }
             return 0;
@@ -75,6 +80,7 @@ for (int a = 0; a < args.Length; a++)
 }
 if (grammar) return GrammarReport.Run(rulesPath, seed, settings.Population, land, full);
 var landmass = cell ?? HeartGrid.Landmass(seed, 11250f, -6250f);
+if (layout) return LayoutReport.Run(seed, landmass, island, settings, rulesPath, worn);
 Directory.CreateDirectory(outDir);
 Console.WriteLine($"Seed {seed}, landmass {landmass}, {Environment.ProcessorCount} cores");
 
@@ -211,7 +217,7 @@ if (inWorld)
     var world = new RuinWorld(seed, new RuinWorldSettings { Model = model == "all" ? "arterial" : model, Ruin = settings }, landscape);
     var gen = new HeartWorldGenerator(seed, null, landscape, world);
     // (Its own site: on worn ground it can differ from the one above.)
-    var ws = world.At(site.X0 + site.Centre % site.Nx * C, site.Z0 + site.Centre / site.Nx * C).First(r => r.Plan.Site.Island == island).Plan.Site;
+    var ws = world.At(site.X0 + site.Centre % site.Nx * C, site.Z0 + site.Centre / site.Nx * C).First(r => r.Site.Island == island).Site;
     int ex = ws.X0 + ws.Centre % ws.Nx * C, ez = ws.Z0 + ws.Centre / ws.Nx * C;
     var sw = Stopwatch.StartNew();
     world.At(ex, ez);
@@ -252,7 +258,7 @@ if (inWorld)
     // the natural ground there: a box whose top isn't under ground is exposed.
     {
         var raw = new HeartWorldGenerator(seed, null, landscape);
-        var carving = world.At(ex, ez).First(r => r.Plan.Site.Island == island);
+        var carving = world.At(ex, ez).First(r => r.Site.Island == island);
         Span<(short Lo, short Hi)> sp = stackalloc (short, short)[32];
         int boxes = 0, exposed = 0, topOut = 0, noRock = 0;
         foreach (var b in carving.Boxes)

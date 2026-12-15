@@ -21,6 +21,10 @@ public sealed class RuinSettings
     public int PieceEntranceArea = 40_000;
     /// <summary>How much the cost of a step varies (0-1), in blobs of RuinSite.RoughScale cells: a ragged edge.</summary>
     public float Roughness = 0.7f;
+    /// <summary>How much of the solid ground it grows through counts towards the floor it needs: for V0, the share that
+    /// ends up as plots (about 0.45 where plots are packed, times RuinLayout.Fill's thinning, which leaves about 30% of
+    /// plot spots bare); for the grammar, the share left after cells too near the surface or a gap drop out.</summary>
+    public float FloorShare = 0.45f * 0.7f;
 }
 
 /// <summary>
@@ -180,9 +184,7 @@ public sealed class RuinSite
         int YOf(int f) => TopY - f * FloorPitch;
 
         // Growth, cheapest first, over (floor, cell) nodes. Each node's best cost so far and the gap cells run into it.
-        // Share of solid ground that ends up as plots: about 0.45 where plots are packed, times the layout's thinning
-        // (RuinLayout.Fill leaves about 30% of plot spots bare).
-        const float PlotShare = 0.45f * 0.7f;
+        float PlotShare = settings.FloorShare;
         TargetArea = (long)(settings.Population * settings.AreaPerPerson);
         float down = FloorPitch * settings.Aspect / 2, diag = MathF.Sqrt(2);
         // Smooth noise on the cost of each step, so the edge wanders instead of tracing an octagon.

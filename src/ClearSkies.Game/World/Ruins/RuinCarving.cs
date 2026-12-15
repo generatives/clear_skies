@@ -36,7 +36,9 @@ public sealed class RuinCarving
     /// <summary>How high the entrance's tower stands over the ground.</summary>
     public const int TowerHeight = 6;
 
-    public readonly RuinPlan Plan;
+    /// <summary>The site it was laid out on, and the V0 plan it was carved from (null for a grammar ruin).</summary>
+    public readonly RuinSite Site;
+    public readonly RuinPlan? Plan;
     public readonly BlockBox[] Boxes;
     /// <summary>The entrances' towers (their brick outsides): what of the ruin shows from afar.</summary>
     public readonly List<BlockBox> Towers = [];
@@ -52,10 +54,19 @@ public sealed class RuinCarving
     /// <summary>Bytes the boxes and index take, roughly.</summary>
     public long MemoryBytes => Boxes.Length * 28L + ByChunk.Sum(kv => 48L + kv.Value.Length * 4L);
 
+    /// <summary>Boxes made some other way (the grammar layout), with the towers among them.</summary>
+    public RuinCarving(RuinSite site, BlockBox[] boxes, IEnumerable<BlockBox> towers)
+    {
+        Site = site;
+        Boxes = boxes;
+        Towers.AddRange(towers);
+        ByChunk = Index(Boxes);
+    }
+
     public RuinCarving(RuinPlan plan)
     {
         Plan = plan;
-        var site = plan.Site;
+        var site = Site = plan.Site;
         const int C = RuinSite.Cell, P = RuinSite.FloorPitch;
         var boxes = new List<BlockBox>(plan.Parts.Count * 2);
         foreach (var p in plan.Parts)
@@ -114,11 +125,15 @@ public sealed class RuinCarving
             }
         }
         Boxes = boxes.ToArray();
+        ByChunk = Index(Boxes);
+    }
 
+    private static Dictionary<long, int[]> Index(BlockBox[] boxes)
+    {
         var index = new Dictionary<long, List<int>>();
-        for (int b = 0; b < Boxes.Length; b++)
+        for (int b = 0; b < boxes.Length; b++)
         {
-            var box = Boxes[b];
+            var box = boxes[b];
             for (int cz = FloorDiv(box.Z0); cz <= FloorDiv(box.Z1 - 1); cz++)
             for (int cy = FloorDiv(box.Y0); cy <= FloorDiv(box.Y1 - 1); cy++)
             for (int cx = FloorDiv(box.X0); cx <= FloorDiv(box.X1 - 1); cx++)
@@ -128,7 +143,7 @@ public sealed class RuinCarving
                 list.Add(b);
             }
         }
-        ByChunk = index.ToDictionary(kv => kv.Key, kv => kv.Value.ToArray());
+        return index.ToDictionary(kv => kv.Key, kv => kv.Value.ToArray());
     }
 
     private static int FloorDiv(int v) => v >> 5;

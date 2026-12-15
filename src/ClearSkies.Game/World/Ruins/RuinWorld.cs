@@ -9,14 +9,15 @@ namespace ClearSkies.Game.Ruins;
 public sealed class RuinWorldSettings
 {
     public bool Enabled = true;
-    public string Model = "arterial";
+    /// <summary>"grammar" (the settlement grammar, see Layout.GrammarRuin) or one of V0's layout models.</summary>
+    public string Model = "grammar";
     public RuinSettings Ruin = new();
     /// <summary>Islands with less land than this (blocks²) get no ruin.</summary>
     public long MinIslandLand = 1_000_000;
     /// <summary>An island with this much land (blocks²) or more gets the full population; smaller ones get their share.</summary>
     public long FullIslandLand = 4_000_000;
 
-    /// <summary>Comma-separated name=value pairs: off, model=grid|arterial|hub|spine, population, area-per-person,
+    /// <summary>Comma-separated name=value pairs: off, model=grammar|grid|arterial|hub|spine, population, area-per-person,
     /// aspect, gap-cost, min-island, full-island.</summary>
     public static RuinWorldSettings Parse(string? text)
     {
@@ -55,6 +56,7 @@ public sealed class RuinWorld(ulong seed, RuinWorldSettings settings, Landscape?
 {
     private readonly ConcurrentDictionary<(int X, int Z), Lazy<RuinCarving[]>> _landmasses = new();
     [ThreadStatic] private static BlockId[]? _scratch;
+    private readonly Lazy<Grammar.RuinGrammar> _grammar = new(Grammar.RuinGrammar.LoadDefault);
 
     public RuinWorldSettings Settings => settings;
 
@@ -69,6 +71,7 @@ public sealed class RuinWorld(ulong seed, RuinWorldSettings settings, Landscape?
     {
         var sw = Stopwatch.StartNew();
         var sample = new LandmassSample(seed, landmass, landscape);
+        bool grammar = settings.Model == "grammar";
         var model = RuinLayout.Models.FirstOrDefault(m => m.Name == settings.Model) ?? RuinLayout.Models[0];
         var ruins = new List<RuinCarving>();
         const long CellArea = RuinSite.Cell * RuinSite.Cell;
@@ -81,7 +84,13 @@ public sealed class RuinWorld(ulong seed, RuinWorldSettings settings, Landscape?
                 Population = (int)(settings.Ruin.Population * Math.Min(1.0, land / (double)settings.FullIslandLand)),
                 AreaPerPerson = settings.Ruin.AreaPerPerson, MaxFloors = settings.Ruin.MaxFloors, Aspect = settings.Ruin.Aspect,
                 GapCost = settings.Ruin.GapCost, PieceEntranceArea = settings.Ruin.PieceEntranceArea, Roughness = settings.Ruin.Roughness,
+                FloorShare = settings.Ruin.FloorShare,
             };
+            if (grammar)
+            {
+                ruins.Add(Layout.GrammarRuin.Build(sample, island, ruin, _grammar.Value).Carving);
+                continue;
+            }
             var site = RuinSite.Build(sample, island, ruin);
             if (site.Floors == 0) continue;
             ruins.Add(new RuinCarving(RuinLayout.Generate(site, model)));

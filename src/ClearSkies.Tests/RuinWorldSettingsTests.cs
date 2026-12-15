@@ -6,11 +6,11 @@ namespace ClearSkies.Tests;
 public class RuinWorldSettingsTests
 {
     [Fact]
-    public void DefaultsToArterialRuinsOn()
+    public void DefaultsToGrammarRuinsOn()
     {
         var s = RuinWorldSettings.Parse(null);
         Assert.True(s.Enabled);
-        Assert.Equal("arterial", s.Model);
+        Assert.Equal("grammar", s.Model);
     }
 
     [Fact]

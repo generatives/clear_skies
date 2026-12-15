@@ -1,0 +1,117 @@
+using ClearSkies.Game.Ruins;
+using ClearSkies.Game.Ruins.Grammar;
+using ClearSkies.Game.Ruins.Layout;
+using Xunit;
+
+namespace ClearSkies.Tests;
+
+/// <summary>The grammar ruin's layout (see TreeLayout) on a plain block of rock, no terrain needed.</summary>
+public class RuinLayoutTests
+{
+    private const int Nx = 120, Nz = 120, Layers = 10, TopY = 0;
+
+    /// <summary>A block of rock Nx x Nz cells and Layers deep, ground 40 blocks over its top, with an entrance in the middle
+    /// of the top layer; the ruin's cells are all of it but a rim.</summary>
+    private static TreeLayout Lay(ulong seed, RuinGrammar? grammar = null)
+    {
+        grammar ??= RuinGrammar.LoadDefault();
+        var surface = Enumerable.Repeat((short)(TopY + RuinSpace.Pitch + 40), Nx * Nz).ToArray();
+        var space = new RuinSpace(0, 0, Nx, Nz, Layers, TopY, surface, c =>
+        {
+            int k = c % (Nx * Nz), i = k % Nx, j = k / Nx;
+            return i >= 2 && j >= 2 && i < Nx - 2 && j < Nz - 2;
+        });
+        long land = space.Owner.LongCount(o => o == 0) * RuinSpace.Cell * RuinSpace.Cell;
+        var root = grammar.Expand(seed, 150_000, land);
+        return TreeLayout.Run(space, grammar, root, [space.Index(0, Nx / 2, Nz / 2)]);
+    }
+
+    [Theory]
+    [InlineData(1337UL)]
+    [InlineData(1UL)]
+    [InlineData(2UL)]
+    [InlineData(3UL)]
+    [InlineData(42UL)]
+    public void EveryRoomCanBeWalkedToFromTheEntrance(ulong seed)
+    {
+        var t = Lay(seed);
+        var reach = GrammarRuin.Reachable(t);
+        Assert.True(reach.Rooms > 500, $"only {reach.Rooms} rooms");
+        Assert.Equal(reach.Rooms, reach.RoomsReached);
+        Assert.Equal(reach.WayCells, reach.WaysReached);
+        Assert.Equal(0, t.FailedJoins);
+    }
+
+    [Fact]
+    public void TheTownHasBazaarsOfHallsAndResidentialDistrictsOfRooms()
+    {
+        var t = Lay(1337);
+        var districts = t.Root.Children;
+        Assert.Contains(districts, d => d.Node.Type.Name == "Bazaar" && d.Children.Count(c => c.Node.Type.Name == "MarketHall") > 10);
+        Assert.Contains(districts, d => d.Node.Type.Name == "Residential" && d.Children.Count(c => c.Node.Type.Name == "Room") > 100);
+        // The way in is in the first district the rules name.
+        Assert.Equal("Bazaar", t.NodeOf(t.Space.Entrances[0]).Node.Type.Name);
+    }
+
+    [Fact]
+    public void RoomsAreInTheirSizeRangeInsideTheirDistrictAndDontOverlap()
+    {
+        var t = Lay(99);
+        var sp = t.Space;
+        foreach (var room in t.Nodes.Where(n => n.IsRoom))
+        {
+            var b = room.Box!.Value;
+            var size = room.Node.Type.Size!;
+            // (either way round; cells round sizes down to whole cells)
+            bool Fits(int w, int d) => w >= size.W.Min - 3 && w <= size.W.Max && d >= size.D.Min - 3 && d <= size.D.Max;
+            int bw = b.Width * RuinSpace.Cell, bd = b.Depth * RuinSpace.Cell;
+            Assert.True(Fits(bw, bd) || Fits(bd, bw), $"{room.Node.Type.Name} {bw} x {bd}");
+            Assert.True(b.Height >= size.H.Min && b.Height <= size.H.Max, $"{room.Node.Type.Name} height {b.Height}");
+            for (int f = b.Top; f <= b.Bottom; f++)
+            for (int j = b.J0; j < b.J1; j++)
+            for (int i = b.I0; i < b.I1; i++)
+            {
+                int c = sp.Index(f, i, j);
+                Assert.Equal(room.Id, sp.Owner[c]);
+                Assert.Equal(CellUse.Box, sp.Use[c]);
+            }
+        }
+    }
+
+    [Fact]
+    public void TheSameSeedGivesTheSameBlocks()
+    {
+        var a = GrammarRuin.ToBoxes(Lay(5)).Boxes;
+        var b = GrammarRuin.ToBoxes(Lay(5)).Boxes;
+        Assert.Equal(a, b);
+        Assert.NotEqual(a, GrammarRuin.ToBoxes(Lay(6)).Boxes);
+    }
+
+    [Fact]
+    public void DistrictsMeetOnlyAtTheirPorts()
+    {
+        // A way of one district never runs along another's cells except where the town put a port between them, so
+        // districts open into each other only there.
+        var t = Lay(1337);
+        var sp = t.Space;
+        var ports = t.Root.Children.SelectMany(d => d.Ports).Select(p => p.Cell).ToHashSet();
+        for (int c = 0; c < sp.Owner.Length; c++)
+        {
+            if (sp.Owner[c] < 0 || !RuinSpace.IsWay(sp.Use[c]) || ports.Contains(c)) continue;
+            var district = District(t, c);
+            for (int d = 0; d < 4; d++)
+            {
+                int e = sp.Step(c, d);
+                if (e < 0 || sp.Owner[e] < 0 || !RuinSpace.IsWay(sp.Use[e])) continue;
+                Assert.True(District(t, e) == district || ports.Contains(e), $"ways of two districts meet at {c} and {e}");
+            }
+        }
+    }
+
+    private static LayoutNode? District(TreeLayout t, int c)
+    {
+        var n = t.NodeOf(c);
+        while (n.Parent != null && n.Parent != t.Root) n = n.Parent;
+        return n.Parent == null ? null : n;
+    }
+}
