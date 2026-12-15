@@ -89,14 +89,16 @@ public sealed class RuinGrammar
     private readonly Dictionary<string, NodeType> _types;
     /// <summary>Per type: the least cost, per resource, of anything that can be picked in it (int.MaxValue for none).</summary>
     private readonly Dictionary<NodeType, int[]> _leastUnder = new();
-    private readonly Dictionary<NodeType, int[]> _minCost = new();
+    private readonly Dictionary<Rule, int[]> _ruleMin = new();
+    private readonly Dictionary<NodeType, int[]> _typeMin = new();
 
     private RuinGrammar(Dictionary<string, NodeType> types, NodeType root, List<string> resources)
     {
         _types = types;
         Root = root;
         Resources = resources;
-        foreach (var t in types.Values) LeastUnder(t);
+        // Worked out once from the rules: what each type and rule costs at once, and the least anything under a type costs.
+        foreach (var t in types.Values) { LeastUnder(t); MinCost(t); }
     }
 
     /// <summary>The game's rules (Resources/Ruins/rules.yaml beside the program).</summary>
@@ -230,19 +232,34 @@ public sealed class RuinGrammar
     private static IntRange Range(List<int>? v, string where) =>
         v is { Count: 2 } && v[0] <= v[1] ? new IntRange(v[0], v[1]) : throw new FormatException($"Ruin rules: {where} needs [min, max]");
 
-    /// <summary>What a new node of type t costs at once, for the minimums of its first rule (rules can differ; the first
-    /// stands for all).</summary>
+    /// <summary>What a node expanded by rule r costs at once: its minimum fixed-size children's costs, and for its
+    /// minimum flexible children, the cheapest of their types' rules (all the way down).</summary>
+    private int[] MinCost(Rule r)
+    {
+        if (_ruleMin.TryGetValue(r, out var cost)) return cost;
+        cost = new int[Resources.Count];
+        foreach (var c in r.Children)
+        {
+            var each = c.Type.Cost ?? (c.Type.Size == null ? MinCost(c.Type) : null);
+            if (each != null) for (int k = 0; k < cost.Length; k++) cost[k] += each[k] * c.Min;
+        }
+        return _ruleMin[r] = cost;
+    }
+
+    /// <summary>The least a node of type t costs at once, per resource, over its rules.</summary>
     private int[] MinCost(NodeType t)
     {
-        if (_minCost.TryGetValue(t, out var cost)) return cost;
+        if (_typeMin.TryGetValue(t, out var cost)) return cost;
         cost = new int[Resources.Count];
         if (t.Rules.Count > 0)
-            foreach (var c in t.Rules[0].Children)
-            {
-                var each = c.Type.Cost ?? (c.Type.Size == null ? MinCost(c.Type) : null);
-                if (each != null) for (int k = 0; k < cost.Length; k++) cost[k] += each[k] * c.Min;
-            }
-        return _minCost[t] = cost;
+            for (int k = 0; k < cost.Length; k++) cost[k] = t.Rules.Min(r => MinCost(r)[k]);
+        return _typeMin[t] = cost;
+    }
+
+    private static bool Within(int[] cost, int[] left)
+    {
+        for (int k = 0; k < left.Length; k++) if (cost[k] > left[k]) return false;
+        return true;
     }
 
     private int[] LeastUnder(NodeType t)
@@ -288,7 +305,7 @@ public sealed class RuinGrammar
                 if (n.Parent != null) n.Population += cost.Sum() * count;
             }
         }
-        Grow(root, population, slots, Charge);
+        Grow(root, population, slots, Charge, left);
         var rng = new SplitMix64Rng(seed ^ 0x9_1C4E5UL);
         bool founded = false;
         var weights = new List<double>();
@@ -329,7 +346,7 @@ public sealed class RuinGrammar
             {
                 var d = new RuinNode(type, at, at.Children.Count, Mix(at.Seed, (ulong)at.Children.Count), 0);
                 at.Children.Add(d);
-                Grow(d, population, slots, Charge);
+                Grow(d, population, slots, Charge, left);
             }
             if (++at.Counts[child] >= entry.Max) slots.RemoveAt(slot);
         }
@@ -347,9 +364,8 @@ public sealed class RuinGrammar
                 return spaceCost == null || used + spaceCost(at, t) <= space;
             }
             if (t.Size != null) return false; // fixed-size and free: only its minimum
-            // A district: its minimum must fit, and then something more under it.
-            var min = MinCost(t);
-            for (int k = 0; k < left.Length; k++) if (min[k] > left[k]) return false;
+            // A district: the minimum of one of its rules must fit, and then something more under it.
+            if (!t.Rules.Any(r => r.Applies(population) && Within(MinCost(r), left))) return false;
             var least = _leastUnder[t];
             for (int k = 0; k < left.Length; k++) if (least[k] <= left[k]) return true;
             return false;
@@ -387,13 +403,15 @@ public sealed class RuinGrammar
 
     /// <summary>Picks node's rule (by weight among those that apply to the settlement's population), makes the minimum of
     /// each child, and adds the entries that can take more to <paramref name="slots"/>.</summary>
-    private void Grow(RuinNode node, long population, List<(RuinNode, int)>? slots, Action<RuinNode, NodeType, int>? charge)
+    private void Grow(RuinNode node, long population, List<(RuinNode, int)>? slots, Action<RuinNode, NodeType, int>? charge, int[]? left = null)
     {
         var type = node.Type;
         if (type.IsRoom) return;
         var rng = new SplitMix64Rng(node.Seed ^ 0x5EED_0F_7A1E5UL);
         var fits = type.Rules.Where(r => r.Applies(population)).ToList();
         if (fits.Count == 0) return; // (no rule for this many people: left as one room)
+        // Of those, the ones whose minimum the budgets still hold (all of them if none: the root may overrun).
+        if (left != null && fits.Any(r => Within(MinCost(r), left))) fits.RemoveAll(r => !Within(MinCost(r), left));
         float pick = rng.NextFloat01() * fits.Sum(r => r.Weight);
         var rule = fits[^1];
         foreach (var r in fits)
@@ -414,7 +432,7 @@ public sealed class RuinGrammar
                 {
                     var d = new RuinNode(c.Type, node, node.Children.Count, Mix(node.Seed, (ulong)node.Children.Count), 0);
                     node.Children.Add(d);
-                    Grow(d, population, slots, charge);
+                    Grow(d, population, slots, charge, left);
                 }
             node.Counts[k] = c.Min;
             if (slots != null && (c.Max == null || c.Min < c.Max)) slots.Add((node, k));

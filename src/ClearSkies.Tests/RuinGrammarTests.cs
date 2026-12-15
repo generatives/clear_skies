@@ -93,6 +93,31 @@ public class RuinGrammarTests
     }
 
     [Fact]
+    public void ADistrictOnlyTakesARuleWhoseMinimumFits()
+    {
+        // Ward has a big rule (10 houses at once) and a small one (1); with 20 people only the small one fits.
+        var grammar = RuinGrammar.Load("""
+            root: Town
+            types:
+              Town:  { style: grow, budget: { residential: 1 } }
+              Ward:  { style: grow }
+              House: { size: { w: [10, 10], d: [10, 10], h: [5, 5] }, cost: { residential: 4 } }
+            rules:
+              - { type: Town, children: [ { type: Ward, count: 1+ } ] }
+              - { type: Ward, weight: 1000, children: [ { type: House, count: 10+ } ] }
+              - { type: Ward, weight: 1, children: [ { type: House, count: 1+ } ] }
+            """);
+        for (ulong seed = 0; seed < 20; seed++)
+        {
+            var town = grammar.Expand(seed, 20);
+            Assert.All(town.Children, w => Assert.Equal(1, w.Rule!.Children[0].Min));
+            Assert.Equal(5, Count(town, "House"));
+        }
+        // With plenty of people the big rule is (nearly) always picked.
+        Assert.Equal(10, grammar.Expand(1, 1_000).Children[0].Rule!.Children[0].Min);
+    }
+
+    [Fact]
     public void SpaceLimitsThePicks()
     {
         var grammar = RuinGrammar.Load(Small);
