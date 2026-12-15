@@ -7,9 +7,6 @@ namespace ClearSkies.Game.Ruins.Grammar;
 /// <summary>Whether a node may have its own way in from the surface.</summary>
 public enum EntranceRule { No, Maybe, Yes }
 
-/// <summary>How many passages a link asks for: several, one or two, or exactly one (the only way through).</summary>
-public enum LinkStrength { Dense, Sparse, Single }
-
 /// <summary>A range of whole numbers, both ends included.</summary>
 public readonly record struct IntRange(int Min, int Max)
 {
@@ -43,14 +40,18 @@ public sealed class NodeType(string name)
     public override string ToString() => Name;
 }
 
-/// <summary>One child entry of a rule: its type, its share of the parent's area, and how many copies.</summary>
-public sealed record RuleChild(NodeType Type, float Share, IntRange Count);
+/// <summary>
+/// One child entry of a rule. A flexible type gets a <see cref="Share"/> of the parent's area (split evenly among its
+/// <see cref="Count"/> copies, a random number in range); the grammar makes those children itself. A fixed-size type is
+/// a request the parent's style fills while laying it out: with <see cref="Fill"/>, as many as fit in that fraction of
+/// the parent's area (at least Count.Min, at most Count.Max); without, Count copies.
+/// </summary>
+public sealed record RuleChild(NodeType Type, float Share, float Fill, IntRange Count)
+{
+    public bool IsFixedSize => Type.Size != null;
+}
 
-/// <summary>A link between two of a rule's children (indices into its Children), to every copy of each; one from a
-/// child to itself joins whichever of its copies end up side by side (layout decides which).</summary>
-public sealed record RuleLink(int A, int B, LinkStrength Strength);
-
-/// <summary>A way to expand a type: its children, their links, and which child takes over the parent's outside links.</summary>
+/// <summary>A way to expand a type: its children.</summary>
 public sealed class Rule(NodeType type)
 {
     public NodeType Type { get; } = type;
@@ -58,8 +59,6 @@ public sealed class Rule(NodeType type)
     /// <summary>Population range it applies to (either end open), or null for any.</summary>
     public (long? Min, long? Max)? Population { get; internal set; }
     public List<RuleChild> Children { get; } = new();
-    public List<RuleLink> Links { get; } = new();
-    public int Inherit { get; internal set; }
 
     public bool Applies(long population) =>
         Population is not { } p || ((p.Min is not { } lo || population >= lo) && (p.Max is not { } hi || population < hi));
@@ -67,7 +66,8 @@ public sealed class Rule(NodeType type)
 
 /// <summary>
 /// The ruin grammar: node types and the rules that expand them, read from a YAML rules file (Resources/Ruins/rules.yaml;
-/// its header describes the format). <see cref="Expand"/> grows a settlement's whole tree from it.
+/// its header describes the format). <see cref="Expand"/> grows a settlement's tree from it as far as the grammar alone
+/// decides (flexible children); layout fills each node's fixed-size requests and grows those with <see cref="Place"/>.
 /// </summary>
 public sealed class RuinGrammar
 {
@@ -122,25 +122,24 @@ public sealed class RuinGrammar
             if (dto.Children == null || dto.Children.Count == 0) throw new FormatException($"Ruin rules: {where}: no children");
             foreach (var c in dto.Children)
             {
-                var count = c.Count == null ? new IntRange(1, 1) : Range(c.Count, $"{where}: count");
-                if (count.Min < 0 || count.Max < 1) throw new FormatException($"Ruin rules: {where}: count {count}");
-                if (c.Share is not > 0f and <= 1f) throw new FormatException($"Ruin rules: {where}: share {c.Share}");
-                rule.Children.Add(new RuleChild(TypeNamed(c.Type, where), c.Share, count));
+                var child = TypeNamed(c.Type, where);
+                string what = $"{where}: {child.Name}";
+                if (child.Size == null)
+                {
+                    if (c.Fill != null) throw new FormatException($"Ruin rules: {what}: fill is for fixed-size types; use share");
+                    if (c.Share is not > 0f and <= 1f) throw new FormatException($"Ruin rules: {what}: a flexible type needs a share in (0, 1]");
+                }
+                else
+                {
+                    if (c.Share != 0f) throw new FormatException($"Ruin rules: {what}: share is for flexible types; use fill or count");
+                    if (c.Fill is { } f && f is not > 0f and <= 1f) throw new FormatException($"Ruin rules: {what}: fill {f} isn't in (0, 1]");
+                }
+                var count = c.Count != null ? Range(c.Count, $"{what}: count")
+                    : c.Fill != null ? new IntRange(1, int.MaxValue) : new IntRange(1, 1);
+                if (count.Min < 0 || count.Max < 1) throw new FormatException($"Ruin rules: {what}: count {count}");
+                rule.Children.Add(new RuleChild(child, c.Share, c.Fill ?? 0f, count));
             }
-            if (rule.Children.Sum(c => c.Share) > 1.001f) throw new FormatException($"Ruin rules: {where}: shares add up to over 1");
-            int ChildNamed(string n)
-            {
-                int i = rule.Children.FindIndex(c => c.Type.Name == n);
-                return i >= 0 ? i : throw new FormatException($"Ruin rules: {where}: no child '{n}'");
-            }
-            foreach (var l in dto.Links ?? new())
-            {
-                if (l.Count != 3) throw new FormatException($"Ruin rules: {where}: a link is [a, b, strength]");
-                var strength = Enum.TryParse<LinkStrength>(l[2], true, out var st) ? st
-                    : throw new FormatException($"Ruin rules: {where}: link strength '{l[2]}' isn't dense, sparse or single");
-                rule.Links.Add(new RuleLink(ChildNamed(l[0]), ChildNamed(l[1]), strength));
-            }
-            rule.Inherit = dto.Inherit == null ? 0 : ChildNamed(dto.Inherit);
+            if (rule.Children.Sum(c => c.Share + c.Fill) > 1.001f) throw new FormatException($"Ruin rules: {where}: shares and fills add up to over 1");
             type.Rules.Add(rule);
         }
 
@@ -165,35 +164,51 @@ public sealed class RuinGrammar
         return new RuinGrammar(types, root);
     }
 
-    /// <summary>The least area a rule needs: each child's least copies at its least area within its share.</summary>
-    private static long NeedOf(Rule r, Func<NodeType, long> min) =>
-        r.Children.Max(c => (long)Math.Ceiling(c.Count.Min * min(c.Type) / c.Share));
+    /// <summary>The least area a rule needs: each flexible child's least copies at its least area within its share,
+    /// and room for every fixed-size child's least copies (within its fill, if it has one).</summary>
+    private static long NeedOf(Rule r, Func<NodeType, long> min)
+    {
+        long flexible = 0, fixedSize = 0;
+        foreach (var c in r.Children)
+            if (!c.IsFixedSize) flexible = Math.Max(flexible, (long)Math.Ceiling(c.Count.Min * min(c.Type) / c.Share));
+            else fixedSize += (long)Math.Ceiling(c.Count.Min * min(c.Type) / (c.Fill > 0 ? c.Fill : 1f));
+        return Math.Max(flexible, fixedSize);
+    }
 
     private static IntRange Range(List<int>? v, string where) =>
         v is { Count: 2 } && v[0] <= v[1] ? new IntRange(v[0], v[1]) : throw new FormatException($"Ruin rules: {where} needs [min, max]");
 
     /// <summary>
-    /// A settlement's whole tree for <paramref name="population"/> people on <paramref name="land"/> blocks² (its area
-    /// can't be more): from the root type down to rooms. Each node picks a rule (by weight among those that apply and
-    /// fit its area), splits its area among the children by share, and repeats a counted child as many times as fit.
-    /// The same seed gives the same tree.
+    /// A settlement's tree for <paramref name="population"/> people on <paramref name="land"/> blocks² (its area can't
+    /// be more), as far as the grammar alone decides: each node picks a rule (by weight among those that apply and fit
+    /// its area) and makes its flexible children, splitting its area by share. Fixed-size children are left as the
+    /// node's requests, for layout to place (see <see cref="Place"/>). The same seed gives the same tree.
     /// </summary>
     public RuinNode Expand(ulong seed, long population, long land)
     {
-        var root = new RuinNode(Root, null, 0, seed, land);
-        Grow(root, population);
+        var root = new RuinNode(Root, null, 0, seed, land, population);
+        if (Root.AreaPerPerson is { } app) root.Area = Math.Min(land, (long)(population * app));
+        Grow(root);
         return root;
     }
 
-    private void Grow(RuinNode node, long population)
+    /// <summary>A fixed-size child that layout placed for <paramref name="request"/> (one of the parent's requests), in a
+    /// box <paramref name="w"/> by <paramref name="d"/> blocks: added to the parent and grown in turn.</summary>
+    public RuinNode Place(RuinNode parent, RuleChild request, int w, int d)
+    {
+        int index = parent.Children.Count;
+        var child = new RuinNode(request.Type, parent, index, Mix(parent.Seed, (ulong)index), (long)w * d, parent.Population);
+        parent.Children.Add(child);
+        Grow(child);
+        return child;
+    }
+
+    private void Grow(RuinNode node)
     {
         var type = node.Type;
-        if (type.AreaPerPerson is { } app) node.Area = Math.Min(node.Area, (long)(population * app));
-        if (type.Size is { } size) node.Area = size.MidArea; // (the parent's style picks its box; expanded for a typical one)
         if (type.IsRoom) return;
-
         var rng = new SplitMix64Rng(node.Seed ^ 0x5EED_0F_7A1E5UL);
-        var fits = type.Rules.Where(r => r.Applies(population) && NeedOf(r, t => t.MinArea) <= node.Area).ToList();
+        var fits = type.Rules.Where(r => r.Applies(node.Population) && NeedOf(r, t => t.MinArea) <= node.Area).ToList();
         if (fits.Count == 0) return; // (too small for any: left as one room)
         float pick = rng.NextFloat01() * fits.Sum(r => r.Weight);
         var rule = fits[^1];
@@ -201,34 +216,22 @@ public sealed class RuinGrammar
             if ((pick -= r.Weight) < 0) { rule = r; break; }
         node.Rule = rule;
 
-        // Children: each entry's copies, then links between every copy of each linked pair.
-        var copies = new List<(int First, int N)>();
         foreach (var c in rule.Children)
         {
+            if (c.IsFixedSize) { node.Requests.Add(c); continue; }
+            // A random number of copies (no more than fit at their least area), sharing the share evenly.
             double share = node.Area * (double)c.Share;
-            double each = c.Type.Size?.MidArea ?? Math.Max(1, c.Type.MinArea);
-            // A fixed-size child: as many as fit its share. A flexible one: a random number, each at least its least area.
-            int n = c.Count.Min == c.Count.Max ? c.Count.Min
-                : c.Type.Size != null ? Math.Clamp((int)(share / each), c.Count.Min, c.Count.Max)
-                : Math.Clamp(c.Count.Min + (int)(rng.NextFloat01() * (c.Count.Max - c.Count.Min + 1)), c.Count.Min,
-                    Math.Max(c.Count.Min, (int)Math.Min(c.Count.Max, share / each)));
-            copies.Add((node.Children.Count, n));
+            int most = (int)Math.Min(c.Count.Max, share / Math.Max(1, c.Type.MinArea));
+            int n = Math.Max(c.Count.Min, Math.Min(most, c.Count.Min + (int)(rng.NextFloat01() * (c.Count.Max - c.Count.Min + 1))));
             for (int k = 0; k < n; k++)
             {
                 int index = node.Children.Count;
-                node.Children.Add(new RuinNode(c.Type, node, index, Mix(node.Seed, (ulong)index), (long)Math.Round(share / Math.Max(1, n))));
+                var child = new RuinNode(c.Type, node, index, Mix(node.Seed, (ulong)index), (long)Math.Round(share / n), node.Population);
+                if (c.Type.AreaPerPerson is { } app) child.Area = Math.Min(child.Area, (long)(node.Population * app));
+                node.Children.Add(child);
             }
         }
-        foreach (var l in rule.Links)
-        {
-            if (l.A == l.B) { node.NeighbourLinks.Add((copies[l.A].First, copies[l.A].N, l.Strength)); continue; }
-            for (int a = 0; a < copies[l.A].N; a++)
-            for (int b = 0; b < copies[l.B].N; b++)
-                node.Links.Add(new RuinLink(copies[l.A].First + a, copies[l.B].First + b, l.Strength));
-        }
-        node.Inherit = copies[rule.Inherit].N > 0 ? copies[rule.Inherit].First : -1;
-
-        foreach (var child in node.Children) Grow(child, population);
+        foreach (var child in node.Children) Grow(child);
     }
 
     private static ulong Mix(ulong seed, ulong k)
@@ -265,8 +268,6 @@ public sealed class RuinGrammar
         public WhenDto? When { get; set; }
         public float? Weight { get; set; }
         public List<ChildDto>? Children { get; set; }
-        public List<List<string>>? Links { get; set; }
-        public string? Inherit { get; set; }
     }
     private sealed class WhenDto
     {
@@ -276,6 +277,7 @@ public sealed class RuinGrammar
     {
         public string? Type { get; set; }
         public float Share { get; set; }
+        public float? Fill { get; set; }
         public List<int>? Count { get; set; }
     }
 }
