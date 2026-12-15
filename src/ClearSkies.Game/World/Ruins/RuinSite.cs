@@ -7,7 +7,7 @@ namespace ClearSkies.Game.Ruins;
 public sealed class RuinSettings
 {
     /// <summary>Stand-in for the population stages: the ruin needs Population × AreaPerPerson blocks² of floor.</summary>
-    public int Population = 150_000;
+    public int Population = 15_000;
     public float AreaPerPerson = 40f;
     /// <summary>Deepest it goes, in floors below the top floor.</summary>
     public int MaxFloors = 40;

@@ -9,10 +9,10 @@ using ClearSkies.Game.Ruins;
 // generating them, and how good each layout is. Writes a map of the region and of every floor of every layout.
 //
 //   dotnet run -c Release --project tools/ClearSkies.Ruins -- [--seed 1337] [--cell 1 -1] [--aspect 2] [--gap-cost 8] [--roughness 0.7] [--piece-entrance 40000]
-//       [--population 150000] [--area-per-person 40] [--max-floors 40] [--island 0] [--model all|grid|arterial|hub|spine] [--gen-sample 200]
+//       [--population 15000] [--area-per-person 40] [--max-floors 40] [--island 0] [--model all|grid|arterial|hub|spine] [--gen-sample 200]
 //       [--out ruins-out] [--in-world]
-//   ... -- --grammar [--rules path.yaml] [--population 150000] [--land 16000000] [--seed 1337] [--full]
-//   ... -- --layout [--rules path.yaml] [--population 150000] [--cell 1 -1] [--island 0] [--worn]
+//   ... -- --grammar [--rules path.yaml] [--population 15000] [--land 16000000] [--seed 1337] [--full]
+//   ... -- --layout [--rules path.yaml] [--population 15000] [--cell 1 -1] [--island 0] [--worn]
 //
 // --grammar expands the ruin grammar (see ClearSkies.Game.Ruins.Grammar) for a settlement of that population on that
 // much land (blocks²) and prints its tree (--full: every node, not one of each run), node counts and timing; then stops.
