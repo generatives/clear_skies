@@ -1,3 +1,4 @@
+using ClearSkies.Engine.Voxels;
 using ClearSkies.Game.Generation;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
@@ -39,6 +40,12 @@ public sealed class NodeType(string name)
     /// <summary>For a flexible type: one with fewer picks than this (and no flexible nodes of its own) hands what it holds
     /// to the biggest of its type beside it: too small to lay out sensibly, or to read as a place. 0 never merges.</summary>
     public int MergeBelow { get; internal set; }
+    /// <summary>For a room: what its walls and ceiling are made of, and its floor (null: stone brick).</summary>
+    public BlockId? Walls { get; internal set; }
+    public BlockId? Floor { get; internal set; }
+    /// <summary>For a room: what's left in it (see Layout.RuinFurnishing: hearth, bedroom, store, market), or null for
+    /// nothing but debris.</summary>
+    public string? Furnish { get; internal set; }
     public List<Rule> Rules { get; } = new();
     /// <summary>No rules: a room, carved empty.</summary>
     public bool IsRoom => Rules.Count == 0;
@@ -128,7 +135,11 @@ public sealed class RuinGrammar
         var types = new Dictionary<string, NodeType>();
         foreach (var (name, dto) in file.Types)
         {
-            var t = new NodeType(name) { Style = dto?.Style, Virtual = dto?.Virtual ?? false, MergeBelow = dto?.MergeBelow ?? 0 };
+            var t = new NodeType(name)
+            {
+                Style = dto?.Style, Virtual = dto?.Virtual ?? false, MergeBelow = dto?.MergeBelow ?? 0, Furnish = dto?.Furnish,
+                Walls = Block(dto?.Walls, $"{name}.walls"), Floor = Block(dto?.Floor, $"{name}.floor"),
+            };
             if (t.MergeBelow < 0) throw new FormatException($"Ruin rules: {name}: mergeBelow {t.MergeBelow} is below 0");
             t.Entrance = (dto?.Entrance?.ToLowerInvariant()) switch
             {
@@ -216,6 +227,11 @@ public sealed class RuinGrammar
             : int.TryParse(s, out lo) & (hi = lo) >= 1;
         return ok ? new IntRange(lo, hi) : throw new FormatException($"Ruin rules: {where}: count '{s}' isn't n or min-max");
     }
+
+    private static BlockId? Block(string? name, string where) =>
+        name == null ? null
+        : Enum.TryParse<BlockId>(name, ignoreCase: true, out var b) && Enum.IsDefined(b) && b != BlockId.Air ? b
+        : throw new FormatException($"Ruin rules: {where}: no block called '{name}'");
 
     private static IntRange Range(List<int>? v, string where) =>
         v is { Count: 2 } && v[0] <= v[1] ? new IntRange(v[0], v[1]) : throw new FormatException($"Ruin rules: {where} needs [min, max]");
@@ -542,6 +558,9 @@ public sealed class RuinGrammar
         public Dictionary<string, float>? Budget { get; set; }
         public string? Entrance { get; set; }
         public int? MergeBelow { get; set; }
+        public string? Walls { get; set; }
+        public string? Floor { get; set; }
+        public string? Furnish { get; set; }
     }
     private sealed class SizeDto
     {

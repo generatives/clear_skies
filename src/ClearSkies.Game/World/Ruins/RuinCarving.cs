@@ -4,19 +4,23 @@ namespace ClearSkies.Game.Ruins;
 
 public enum BoxOp : byte
 {
-    /// <summary>Brick shell (walls, floor and ceiling), air inside.</summary>
+    /// <summary>A shell (walls and ceiling of <see cref="BlockBox.Wall"/>, floor of <see cref="BlockBox.Floor"/>), air inside.</summary>
     Room,
-    /// <summary>Air: doors and shafts.</summary>
+    /// <summary>Air: doors, shafts and broken walls.</summary>
     Air,
+    /// <summary>Solid <see cref="BlockBox.Wall"/>, set after all the air: furniture, stalls, rubble.</summary>
+    Fill,
 }
 
-/// <summary>A box of blocks, X0..X1-1 and so on.</summary>
-public readonly record struct BlockBox(int X0, int Y0, int Z0, int X1, int Y1, int Z1, BoxOp Op);
+/// <summary>A box of blocks, X0..X1-1 and so on. <see cref="Wall"/> is a room's walls and ceiling, or what a fill is made
+/// of; <see cref="Floor"/> is a room's floor.</summary>
+public readonly record struct BlockBox(int X0, int Y0, int Z0, int X1, int Y1, int Z1, BoxOp Op,
+    BlockId Wall = BlockId.StoneBrick, BlockId Floor = BlockId.StoneBrick);
 
 /// <summary>
 /// A laid-out ruin as boxes of blocks, indexed by the chunks they touch, so carving a chunk only looks at its own boxes. A chunk
-/// is carved in two passes: first every box's brick (shells, floors, ceilings), then every box's air, so doors and
-/// shafts cut through the brick of whatever they cross.
+/// is carved in three passes: first every box's shell (walls, floors, ceilings), then every box's air, so doors and
+/// shafts cut through the walls of whatever they cross, then the fills (furniture and rubble) in what's left.
 /// </summary>
 public sealed class RuinCarving
 {
@@ -41,7 +45,7 @@ public sealed class RuinCarving
     }
 
     /// <summary>Bytes the boxes and index take, roughly.</summary>
-    public long MemoryBytes => Boxes.Length * 28L + ByChunk.Sum(kv => 48L + kv.Value.Length * 4L);
+    public long MemoryBytes => Boxes.Length * 32L + ByChunk.Sum(kv => 48L + kv.Value.Length * 4L);
 
     /// <summary>The layout's boxes (see Layout.GrammarRuin.ToBoxes), with the towers among them.</summary>
     public RuinCarving(RuinSite site, BlockBox[] boxes, IEnumerable<BlockBox> towers)
@@ -78,14 +82,20 @@ public sealed class RuinCarving
     {
         if (!ByChunk.TryGetValue(Key(cx, cy, cz), out var mine)) return 0;
         int ox = cx * S, oy = cy * S, oz = cz * S;
-        for (int pass = 0; pass < 2; pass++)
+        for (int pass = 0; pass < 3; pass++)
         foreach (int b in mine)
         {
             var box = Boxes[b];
-            if (pass == 0 && box.Op == BoxOp.Air) continue;
+            if (box.Op == BoxOp.Room ? pass == 2 : pass != (int)box.Op) continue; // (a room's shell in pass 0, its air in pass 1)
             int x0 = Math.Max(box.X0, ox), x1 = Math.Min(box.X1, ox + S);
             int y0 = Math.Max(box.Y0, oy), y1 = Math.Min(box.Y1, oy + S);
             int z0 = Math.Max(box.Z0, oz), z1 = Math.Min(box.Z1, oz + S);
+            if (box.Op == BoxOp.Fill)
+            {
+                for (int z = z0; z < z1; z++)
+                for (int y = y0; y < y1; y++) blocks.Slice((y - oy) * S + (z - oz) * S * S - ox + x0, x1 - x0).Fill(box.Wall);
+                continue;
+            }
             for (int z = z0; z < z1; z++)
             for (int y = y0; y < y1; y++)
             {
@@ -100,12 +110,12 @@ public sealed class RuinCarving
                     int a = box.Op == BoxOp.Room ? Math.Max(x0, box.X0 + 1) : x0, e = box.Op == BoxOp.Room ? Math.Min(x1, box.X1 - 1) : x1;
                     if (e > a) blocks.Slice(row + a, e - a).Fill(BlockId.Air);
                 }
-                else if (slab || (box.Op == BoxOp.Room && shellZ))
-                    blocks.Slice(row + x0, x1 - x0).Fill(BlockId.StoneBrick);
-                else if (box.Op == BoxOp.Room)
+                else if (slab || shellZ)
+                    blocks.Slice(row + x0, x1 - x0).Fill(y == box.Y0 ? box.Floor : box.Wall);
+                else
                 {
-                    if (x0 == box.X0) blocks[row + x0] = BlockId.StoneBrick;
-                    if (x1 == box.X1) blocks[row + x1 - 1] = BlockId.StoneBrick;
+                    if (x0 == box.X0) blocks[row + x0] = box.Wall;
+                    if (x1 == box.X1) blocks[row + x1 - 1] = box.Wall;
                 }
             }
         }

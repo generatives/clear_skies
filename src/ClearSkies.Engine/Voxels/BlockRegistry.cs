@@ -144,6 +144,21 @@ public static class BlockRegistry
         // natural Stone and Rock around them.
         Register(new BlockDef { Id = BlockId.StoneBrick, Name = "Stone Brick", Color = new(0.50f, 0.50f, 0.52f), IsSolid = true, PlaceOriented = false, LightEmission = 0, Weight = 6,
             Texture = "brick_grey" });
+        // Ruin furnishings: old furniture, ovens, stained floorboards and the cloth of beds, sacks and market awnings.
+        Register(new BlockDef { Id = BlockId.Table, Name = "Table", Color = new(0.55f, 0.40f, 0.25f), IsSolid = true, PlaceOriented = false, LightEmission = 0, Weight = 1,
+            Texture = "wood", TextureTop = "table" });
+        Register(new BlockDef { Id = BlockId.Oven, Name = "Oven", Color = new(0.45f, 0.48f, 0.50f), IsSolid = true, PlaceOriented = false, LightEmission = 0, Weight = 6,
+            Texture = "oven", TextureTop = "greystone", TextureBottom = "greystone" });
+        Register(new BlockDef { Id = BlockId.StainedPlanks, Name = "Stained Planks", Color = new(0.75f, 0.42f, 0.28f), IsSolid = true, PlaceOriented = false, LightEmission = 0, Weight = 1,
+            Texture = "wood_red" });
+        Register(new BlockDef { Id = BlockId.RedCloth, Name = "Red Cloth", Color = new(0.80f, 0.40f, 0.28f), IsSolid = true, PlaceOriented = false, LightEmission = 0, Weight = 0.5f,
+            Texture = "cotton_red" });
+        Register(new BlockDef { Id = BlockId.TanCloth, Name = "Tan Cloth", Color = new(0.93f, 0.86f, 0.70f), IsSolid = true, PlaceOriented = false, LightEmission = 0, Weight = 0.5f,
+            Texture = "cotton_tan" });
+        Register(new BlockDef { Id = BlockId.BlueCloth, Name = "Blue Cloth", Color = new(0.30f, 0.50f, 0.80f), IsSolid = true, PlaceOriented = false, LightEmission = 0, Weight = 0.5f,
+            Texture = "cotton_blue" });
+        Register(new BlockDef { Id = BlockId.GreenCloth, Name = "Green Cloth", Color = new(0.35f, 0.65f, 0.35f), IsSolid = true, PlaceOriented = false, LightEmission = 0, Weight = 0.5f,
+            Texture = "cotton_green" });
     }
 
     private static void RegisterCross(BlockId id, string name, string texture, Vector3D<float> color, string[]? variants = null, bool rigid = false, bool tint = false) =>

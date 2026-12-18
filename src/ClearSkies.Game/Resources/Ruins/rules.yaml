@@ -9,6 +9,9 @@
 #   people of each resource one of it serves; entrance: yes / maybe / no (default); mergeBelow: for a flexible type, one
 #   holding fewer picks than this when growth ends hands them to the biggest of its type beside it (default 0: never).
 #   virtual: yes makes a placeholder: a place the settlement can still grow. It has rules but nothing else.
+#   For a room: walls, floor: the block its walls and ceiling, and its floor, are made of (default StoneBrick);
+#   furnish: what's left in it (hearth, bedroom, store, market; see Layout.RuinFurnishing). Every room and way also
+#   decays: broken walls, rubble, loose stones; wooden floors get beams overhead and rot.
 #   Styles: grow (blobs and packed boxes), arterial (winding roads with rooms along them), split (for a fixed-size type
 #   made of rooms: cuts its box into one slice per room, with doors between).
 # rules: for a type, its children (count: n, or min-max for a random number; default 1). A real type's rule is applied
@@ -18,7 +21,7 @@
 #   and still fits the budgets is gathered, and one is applied: a rule by weight (default 1), then a place, leaning to
 #   districts that already hold more. It stops when nothing fits; virtual nodes left are dropped, and so are districts
 #   with nothing in them. Of a real type's rules, one whose when holds (on the population) is picked by weight.
-# A type with no rule is a room, carved empty. Styles connect the children they place, and the rock the ruin takes is
+# A type with no rule is a room. Styles connect the children they place, and the rock the ruin takes is
 # what its rooms need, plus room for each style's ways.
 
 root: Town
@@ -27,8 +30,13 @@ types:
   Town:          { style: grow, entrance: yes, budget: { residential: 1, commerce: 1 } }
   Residential:   { style: arterial, entrance: maybe, mergeBelow: 10 }
   Bazaar:        { style: grow, entrance: maybe, mergeBelow: 10 }
-  Room:          { size: { w: [12, 24], d: [12, 28], h: [6, 10] }, cost: { residential: 6 } }
-  MarketHall:    { size: { w: [24, 48], d: [24, 48], h: [10, 16] }, cost: { commerce: 100 } }
+  # A home: a few rooms side by side in one box (split), each with a door to the next.
+  Home:          { style: split, size: { w: [12, 24], d: [16, 28], h: [6, 9] }, cost: { residential: 6 } }
+  Hearth:        { size: { w: [8, 14], d: [8, 14], h: [6, 9] }, floor: Wood, furnish: hearth }
+  Bedroom:       { size: { w: [6, 10], d: [6, 10], h: [6, 8] }, walls: Wood, floor: Wood, furnish: bedroom }
+  Pantry:        { size: { w: [4, 6], d: [4, 6], h: [6, 8] }, floor: StainedPlanks, furnish: store }
+  # One floor tall: halls two floors tall are all left out of the layout (walled in) for now.
+  MarketHall:    { size: { w: [24, 48], d: [24, 48], h: [8, 10] }, floor: Stone, cost: { commerce: 100 }, furnish: market }
   # Places a settlement can still grow.
   MoreDistricts: { virtual: yes }
   MoreRooms:     { virtual: yes }
@@ -53,7 +61,18 @@ rules:
   - type: Residential
     children: [ { type: MoreRooms } ]
   - type: MoreRooms
-    children: [ { type: Room }, { type: MoreRooms } ]
+    children: [ { type: Home }, { type: MoreRooms } ]
+
+  # Homes: a hearth room and a bedroom or two, some with a pantry.
+  - type: Home
+    weight: 3
+    children: [ { type: Hearth }, { type: Bedroom } ]
+  - type: Home
+    weight: 2
+    children: [ { type: Bedroom }, { type: Hearth }, { type: Bedroom } ]
+  - type: Home
+    weight: 2
+    children: [ { type: Pantry }, { type: Hearth }, { type: Bedroom, count: 1-2 } ]
 
   - type: Bazaar
     children: [ { type: MoreHalls } ]

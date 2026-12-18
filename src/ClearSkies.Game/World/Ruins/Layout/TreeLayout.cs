@@ -289,7 +289,7 @@ public sealed class TreeLayout
 
     /// <summary>Whether n can open the side-by-side (or stacked) cells a and b into each other, and if so does it when
     /// <paramref name="apply"/>: ways meet openly (or by a shaft), rooms by a door on their floor, other children get a
-    /// port there.</summary>
+    /// port there. Nothing fixed-size is joined from above or below.</summary>
     public bool Join(LayoutNode n, int a, int b, bool apply = true)
     {
         var pa = PartOf(n, a, out var ca);
@@ -298,7 +298,8 @@ public sealed class TreeLayout
         bool vertical = Math.Abs(a - b) == Space.N;
         if (vertical)
         {
-            if (pa == Part.Room || pb == Part.Room) return false;
+            // (nor a fixed-size child made of rooms, a house say: it's split into rooms, none of which can take one)
+            if (pa == Part.Room || pb == Part.Room || ca?.Box != null || cb?.Box != null) return false;
         }
         else
         {

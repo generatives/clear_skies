@@ -55,11 +55,11 @@ public class RuinGrammarTests
     [InlineData(1UL)]
     [InlineData(2UL)]
     [InlineData(3UL)]
-    public void ATownSpendsItsBudgetsOnRoomsAndHalls(ulong seed)
+    public void ATownSpendsItsBudgetsOnHomesAndHalls(ulong seed)
     {
         var town = RuinGrammar.LoadDefault().Expand(seed, 2_000);
-        // A room per 6 people, a market hall per 100, as many as the budgets hold.
-        Assert.Equal(2_000 / 6, Count(town, "Room"));
+        // A home per 6 people, a market hall per 100, as many as the budgets hold.
+        Assert.Equal(2_000 / 6, Count(town, "Home"));
         Assert.Equal(2_000 / 100, Count(town, "MarketHall"));
         Assert.Contains(town.Children, c => c.Type.Name == "Residential");
         Assert.Contains(town.Children, c => c.Type.Name == "Bazaar");

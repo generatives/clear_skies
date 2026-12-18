@@ -65,4 +65,13 @@ public enum BlockId : byte
 
     // Ruins: the dressed stone walls of the ancient ruins inside landmasses.
     StoneBrick    = 47,
+
+    // Ruin furnishings: what's left of the furniture, stalls and cloth in the ruins' homes and markets.
+    Table         = 48,
+    Oven          = 49,
+    StainedPlanks = 50,
+    RedCloth      = 51,
+    TanCloth      = 52,
+    BlueCloth     = 53,
+    GreenCloth    = 54,
 }

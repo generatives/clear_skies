@@ -1,3 +1,4 @@
+using ClearSkies.Engine.Voxels;
 using ClearSkies.Game.Generation;
 using System.Diagnostics;
 using ClearSkies.Game.Ruins.Grammar;
@@ -33,6 +34,7 @@ public sealed class GrammarRuin
     public static GrammarRuin Build(LandmassSample sample, int island, RuinSettings settings, RuinGrammar grammar)
     {
         TreeLayout.CheckStyles(grammar);
+        RuinFurnishing.Check(grammar);
         var sw = Stopwatch.StartNew();
         var times = new TimeSpan[4];
         // The tree first: what the people need sets how much rock to take (with no limit on space yet).
@@ -65,8 +67,10 @@ public sealed class GrammarRuin
         return new GrammarRuin(site, space, layout, carving, times);
     }
 
-    /// <summary>The blocks to carve: rooms (brick shells), ways (shells one block outside them, so where ways meet each
-    /// one's air cuts the other's wall), doors and shafts (air, cut after all the brick), entrance towers.</summary>
+    /// <summary>The blocks to carve: ways (shells one block outside them, so where ways meet each one's air cuts the
+    /// other's wall), rooms (shells of their type's walls and floor, carved after the ways so a room's walls are its own
+    /// where it meets a way), doors and shafts (air, cut after all the shells), entrance towers, then what's left in the
+    /// rooms and ways (see <see cref="RuinFurnishing"/>).</summary>
     public static (BlockBox[] Boxes, List<BlockBox> Towers) ToBoxes(TreeLayout layout)
     {
         var sp = layout.Space;
@@ -75,10 +79,6 @@ public sealed class GrammarRuin
         var towers = new List<BlockBox>();
         int X(int i) => sp.X0 + i * C;
         int Z(int j) => sp.Z0 + j * C;
-
-        foreach (var n in layout.Nodes)
-            if (n.IsRoom && n.Box is { } b)
-                boxes.Add(new BlockBox(X(b.I0), sp.FloorY(b.Bottom), Z(b.J0), X(b.I1), sp.FloorY(b.Bottom) + b.Height, Z(b.J1), BoxOp.Room));
 
         // Ways, merged into rectangles of one use per layer.
         var done = new bool[sp.N];
@@ -106,6 +106,18 @@ public sealed class GrammarRuin
                 boxes.Add(new BlockBox(X(i) - 1, y, Z(j) - 1, X(i1) + 1, y + h, Z(j1) + 1, BoxOp.Room));
             }
         }
+        var ways = boxes.ToList();
+
+        var rooms = new List<RuinFurnishing.RoomShell>();
+        foreach (var n in layout.Nodes)
+            if (n.IsRoom && n.Box is { } b)
+            {
+                var type = n.Node.Type;
+                var shell = new BlockBox(X(b.I0), sp.FloorY(b.Bottom), Z(b.J0), X(b.I1), sp.FloorY(b.Bottom) + b.Height, Z(b.J1), BoxOp.Room,
+                    type.Walls ?? BlockId.StoneBrick, type.Floor ?? BlockId.StoneBrick);
+                boxes.Add(shell);
+                rooms.Add(new RuinFurnishing.RoomShell(shell, type, n.Node.Seed));
+            }
 
         // Doors: two blocks wide and three tall at the middle of the cells' shared edge, through both walls.
         foreach (var n in layout.Nodes)
@@ -145,6 +157,8 @@ public sealed class GrammarRuin
             boxes.Add(new BlockBox(mx - RuinCarving.DoorWidth / 2, surface + 1, z0 - 1, mx - RuinCarving.DoorWidth / 2 + RuinCarving.DoorWidth, surface + 1 + RuinCarving.DoorHeight, z0, BoxOp.Air));
             boxes.Add(new BlockBox(x0, y + 1, z0, x1, top, z1, BoxOp.Air));
         }
+
+        RuinFurnishing.Add(boxes, rooms, ways, layout.Root.Node.Seed);
         return (boxes.ToArray(), towers);
     }
 

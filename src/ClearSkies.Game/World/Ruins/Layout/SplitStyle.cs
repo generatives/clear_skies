@@ -4,7 +4,9 @@ namespace ClearSkies.Game.Ruins.Layout;
 
 /// <summary>
 /// For a fixed-size node made of rooms (a house of a few rooms, say): cuts its box into slices across its long side,
-/// one room per fixed-size child in order, each slice's share of the length by its room's middle floor area. Rooms side
+/// one room per fixed-size child in order, each slice at least as thick as its room's least size and its share of the
+/// rest of the length by its room's middle floor area (rooms that don't fit at their least are taken out of the tree, last
+/// first: a small house has fewer rooms). Rooms side
 /// by side get a door near the middle of their shared wall, and each of the node's ports a door into the room it's in.
 /// If a port can't take a door (it's above the floor, or from above or below), or the node has flexible children, it's
 /// laid out as <see cref="GrowStyle"/> would instead.
@@ -29,8 +31,16 @@ public sealed class SplitStyle : ILayoutStyle
 
         bool alongI = b.Width >= b.Depth;
         int length = alongI ? b.Width : b.Depth;
-        if (rooms.Count > length) rooms.RemoveRange(length, rooms.Count - length); // (the rest are left out)
-        var cuts = Shares(rooms.Select(r => (double)r.Type.Size!.MidArea).ToList(), length);
+        var least = rooms.Select(r => Math.Max(1, (Math.Min(r.Type.Size!.W.Min, r.Type.Size.D.Min) + RuinSpace.Cell - 1) / RuinSpace.Cell)).ToList();
+        // Rooms that don't fit at their least are taken out of the house (a small house has fewer rooms), last first.
+        while (rooms.Count > 1 && least.Sum() > length)
+        {
+            n.Node.Children.Remove(rooms[^1]);
+            rooms.RemoveAt(rooms.Count - 1);
+            least.RemoveAt(least.Count - 1);
+        }
+        if (least.Sum() > length) least[0] = length;
+        var cuts = Shares(rooms.Select(r => (double)r.Type.Size!.MidArea).ToList(), least, length);
 
         var placed = new List<LayoutNode>();
         int at = 0;
@@ -59,15 +69,16 @@ public sealed class SplitStyle : ILayoutStyle
             if (sp.Owner[p.Cell] >= 0 && t.Nodes[sp.Owner[p.Cell]].Parent == n) n.Doors.Add((p.Cell, p.Outside));
     }
 
-    /// <summary>Splits <paramref name="length"/> cells into whole shares in proportion to the weights, each at least one.</summary>
-    private static int[] Shares(List<double> weights, int length)
+    /// <summary>Splits <paramref name="length"/> cells into whole shares, each at least its <paramref name="least"/>
+    /// (which must add up to no more than the length) and the rest in proportion to the weights.</summary>
+    private static int[] Shares(List<double> weights, List<int> least, int length)
     {
         int k = weights.Count;
         var cuts = new int[k];
         double total = weights.Sum();
-        int spare = length - k;
+        int spare = length - least.Sum();
         var exact = weights.Select(w => total > 0 ? spare * w / total : spare / (double)k).ToArray();
-        for (int i = 0; i < k; i++) cuts[i] = 1 + (int)exact[i];
+        for (int i = 0; i < k; i++) cuts[i] = least[i] + (int)exact[i];
         // (what rounding left over, to the biggest remainders)
         foreach (int i in Enumerable.Range(0, k).OrderByDescending(i => exact[i] - Math.Floor(exact[i])).ThenBy(i => i).Take(length - cuts.Sum()))
             cuts[i]++;

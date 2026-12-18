@@ -1,3 +1,4 @@
+using ClearSkies.Engine.Voxels;
 using ClearSkies.Game.Ruins;
 using ClearSkies.Game.Ruins.Grammar;
 using ClearSkies.Game.Ruins.Layout;
@@ -51,8 +52,10 @@ public class RuinLayoutTests
         Assert.Contains(districts, d => d.Node.Type.Name == "Residential");
         Assert.Empty(t.Unplaced);
         foreach (var d in districts)
-            Assert.Equal(d.Node.Children.Count, d.Children.Count(c => c.IsRoom));
-        Assert.Equal(2_000 / 6, t.Nodes.Count(n => n.IsRoom && n.Node.Type.Name == "Room"));
+            Assert.Equal(d.Node.Children.Count, d.Children.Count(c => c.Box != null && !c.Dropped));
+        Assert.Equal(2_000 / 6, t.Nodes.Count(n => n.Node.Type.Name == "Home" && !n.Dropped));
+        // Every home has its hearth room, cut from its box.
+        Assert.All(t.Nodes.Where(n => n.Node.Type.Name == "Home"), h => Assert.Contains(h.Children, r => r.IsRoom && r.Node.Type.Name == "Hearth"));
         // The way in is in the first district the rules name.
         Assert.Equal("Residential", t.NodeOf(t.Space.Entrances[0]).Node.Type.Name);
     }
@@ -64,6 +67,7 @@ public class RuinLayoutTests
         var sp = t.Space;
         foreach (var room in t.Nodes.Where(n => n.IsRoom))
         {
+            if (room.Parent?.Box != null) continue; // (a room of a house is the slice the house's split gave it)
             var b = room.Box!.Value;
             var size = room.Node.Type.Size!;
             // (either way round; cells round sizes down to whole cells)
@@ -144,6 +148,54 @@ public class RuinLayoutTests
         var e = Assert.Throws<FormatException>(() => TreeLayout.CheckStyles(grammar));
         Assert.Contains("no layout style 'swirl'", e.Message);
         TreeLayout.CheckStyles(RuinGrammar.LoadDefault());
+    }
+
+    [Fact]
+    public void RoomsAreFurnishedAndNothingBlocksADoor()
+    {
+        var boxes = GrammarRuin.ToBoxes(Lay(1337)).Boxes;
+        var fills = boxes.Where(b => b.Op == BoxOp.Fill).ToList();
+        // Every kit left something: ovens in hearths, beds' cloth, market awnings, rubble.
+        foreach (var block in new[] { BlockId.Oven, BlockId.Table, BlockId.Gravel, BlockId.Log, BlockId.Pebbles })
+            Assert.Contains(fills, f => f.Wall == block);
+        Assert.Contains(fills, f => f.Wall is BlockId.RedCloth or BlockId.BlueCloth or BlockId.GreenCloth or BlockId.TanCloth);
+        Assert.Contains(boxes, b => b.Op == BoxOp.Room && b.Floor == BlockId.Wood);
+        // No fill stands in a doorway (doors: air boxes two blocks wide and three tall through two walls).
+        var doors = boxes.Where(b => b.Op == BoxOp.Air && b.Y1 - b.Y0 == RuinCarving.DoorHeight).ToList();
+        foreach (var d in doors)
+            Assert.DoesNotContain(fills, f => f.X0 < d.X1 && f.X1 > d.X0 && f.Y0 < d.Y1 && f.Y1 > d.Y0 && f.Z0 < d.Z1 && f.Z1 > d.Z0);
+    }
+
+    [Fact]
+    public void ARoomIsCarvedInItsMaterialsWithItsFurnishingsInside()
+    {
+        var site = (RuinSite)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(RuinSite));
+        var boxes = new[]
+        {
+            new BlockBox(0, 0, 0, 8, 6, 8, BoxOp.Room, BlockId.Wood, BlockId.StainedPlanks),
+            new BlockBox(3, 1, 3, 4, 2, 4, BoxOp.Fill, BlockId.Table),
+        };
+        var carving = new RuinCarving(site, boxes, []);
+        var blocks = new BlockId[ChunkData.Volume];
+        Array.Fill(blocks, BlockId.Stone);
+        carving.Carve(0, 0, 0, blocks);
+        Assert.Equal(BlockId.StainedPlanks, blocks[ChunkData.Index(4, 0, 4)]); // floor
+        Assert.Equal(BlockId.Wood, blocks[ChunkData.Index(0, 2, 4)]);          // wall
+        Assert.Equal(BlockId.Wood, blocks[ChunkData.Index(4, 5, 4)]);          // ceiling
+        Assert.Equal(BlockId.Table, blocks[ChunkData.Index(3, 1, 3)]);
+        Assert.Equal(BlockId.Air, blocks[ChunkData.Index(4, 1, 4)]);
+        Assert.Equal(BlockId.Stone, blocks[ChunkData.Index(9, 2, 4)]);         // outside
+    }
+
+    [Fact]
+    public void AFurnishingOrBlockNameThatIsntOneSaysSo()
+    {
+        const string Rules = "root: S\ntypes: { S: { style: grow, budget: { a: 1 } }, R: { size: { w: [4, 4], d: [4, 4], h: [4, 4] }, cost: { a: 1 }, X } }\nrules: [ { type: S, children: [ { type: R } ] } ]";
+        var e = Assert.Throws<FormatException>(() => RuinFurnishing.Check(RuinGrammar.Load(Rules.Replace("X", "furnish: throne"))));
+        Assert.Contains("furnish 'throne'", e.Message);
+        e = Assert.Throws<FormatException>(() => RuinGrammar.Load(Rules.Replace("X", "floor: Marble")));
+        Assert.Contains("no block called 'Marble'", e.Message);
+        RuinFurnishing.Check(RuinGrammar.LoadDefault());
     }
 
     private static LayoutNode? District(TreeLayout t, int c)
